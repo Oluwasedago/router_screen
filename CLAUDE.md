@@ -5,7 +5,8 @@ A small ESP32-S3 touch screen that shows the real status of a home router. Read 
 ## State
 - Done: UI design + browser simulator (`simulator/index.html`, one HTML file, vanilla JS, example data only).
 - Phase 1 in progress: mock router (`tools/mock_router`, Python, tests pass), read-only probe (`tools/router_probe.py`), TR-064 client (`firmware/lib/tr064`) and model layer (`firmware/lib/model`) in portable C++17 with host tests in `tests/host`. Host tests compile (zig c++ / clang) and pass, including against the mock. Not yet built for the ESP32, and nothing has been checked against a real router.
-- Not done: everything on real hardware. `firmware/src/main.cpp` is a skeleton. Nothing has run on the board yet.
+- Phase 2 in progress: `firmware/` builds a bring-up program (display test screen, touch dots, backlight strip, I2C scan, serial commands) using Waveshare's published pins (`firmware/include/board.h`, from their GitHub examples). It builds cleanly; it has NOT been flashed: no board connected yet.
+- Build on Windows from PowerShell, not Git Bash: pioarduino's tool installer refuses MSys/Mingw shells.
 - Board: Waveshare ESP32-S3-Touch-LCD-3.5 (480×320 landscape). Router: targets a FRITZ!Box via TR-064 (not yet tested against a real one).
 
 ## Ground rules
@@ -21,5 +22,5 @@ A small ESP32-S3 touch screen that shows the real status of a home router. Read 
 4. Wi-Fi + NTP + clock screensaver; then live data and the remaining pages.
 
 ## Open questions
-- Display controller, backlight path, IMU wiring, rotation and touch mapping (check on arrival).
+- On the board: vendor pin map, PCB revision (V1/V2), rotation (1 or 3) and touch mapping, backlight smoothness, IMU interrupt wiring (check on arrival with the bring-up firmware).
 - Router service/action names, byte-rate fields, and whether the guest password can be read/reset over TR-064.

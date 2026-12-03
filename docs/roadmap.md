@@ -13,8 +13,9 @@ Same order as "Next work" in `CLAUDE.md`.
 - [ ] Check every service and action name against a real router (`tools/router_probe.py`)
 
 ## 2. Board bring-up
-- [ ] PlatformIO project builds and flashes the board
-- [ ] Display, touch and backlight working in landscape (verify list in `hardware.md`)
+- [x] PlatformIO project builds for the board (bring-up firmware, Arduino-ESP32 3.3.11 via pioarduino)
+- [ ] Flashes and boots on the board
+- [ ] Display, touch and backlight working in landscape (bring-up firmware written; verify list in `hardware.md`)
 
 ## 3. UI
 - [ ] LVGL port of the Home screen with fake data

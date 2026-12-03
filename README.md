@@ -21,7 +21,7 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 | Path | What |
 |---|---|
 | `simulator/index.html` | The whole UI and power logic as one HTML file. Open it in a browser. |
-| `firmware/` | ESP32-S3 firmware (PlatformIO). `lib/tr064` (router client) and `lib/model` (rates, mood, scale, diagnose) are portable C++; `src/` is still a skeleton. |
+| `firmware/` | ESP32-S3 firmware (PlatformIO). `lib/tr064` (router client) and `lib/model` (rates, mood, scale, diagnose) are portable C++; `src/` is a bring-up program for the display, touch and backlight. |
 | `tools/mock_router/` | Mock TR-064 router for development: five scenarios, digest auth, made-up data. |
 | `tools/router_probe.py` | Read-only check of a real router's TR-064 services and actions. |
 | `tests/host/` | PC tests for the C++ libraries, including against the mock. |
