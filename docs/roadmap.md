@@ -1,14 +1,30 @@
 # Roadmap
 
+Same order as "Next work" in `CLAUDE.md`.
+
 - [x] UI design and browser simulator
 - [x] Power logic and energy estimate (simulated)
+
+## 1. Router link (no hardware needed)
+- [x] Mock router server that replays: normal, slow, WAN down, router silent, rebooting (`tools/mock_router`, tested)
+- [x] TR-064 client: digest login, SOAP, DeviceInfo, counters (`firmware/lib/tr064`, tested against the mock)
+- [x] Model: byte counters to Mbit/s, mood engine, diagnose chain, gauge scale (`firmware/lib/model`)
+- [x] Host tests compile and pass, including against the mock (`tests/host`)
+- [ ] Check every service and action name against a real router (`tools/router_probe.py`)
+
+## 2. Board bring-up
 - [ ] PlatformIO project builds and flashes the board
-- [ ] Display, touch and backlight working in landscape
+- [ ] Display, touch and backlight working in landscape (verify list in `hardware.md`)
+
+## 3. UI
 - [ ] LVGL port of the Home screen with fake data
+- [ ] LVGL PC simulator
+
+## 4. System and live data
 - [ ] Wi-Fi + NTP + clock screensaver
-- [ ] TR-064 client: digest login, DeviceInfo, counters
 - [ ] Live gauges from real counters
 - [ ] Devices, Diagnose, Guest Wi-Fi (name, password, QR)
 - [ ] Reconnect and reboot actions
+
+## Later
 - [ ] Enclosure design
-- [ ] Mock router server that replays: normal, slow, WAN down, router silent, rebooting

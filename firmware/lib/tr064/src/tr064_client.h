@@ -1,0 +1,115 @@
+// TR-064 client: service discovery, digest login and the calls the screen needs.
+//
+// Service and action names are the ones AVM documents and are EXPECTED, not
+// verified against a real router yet (see docs/router-tr064.md). The mock in
+// tools/mock_router implements the same names.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <string>
+
+#include "tr064_digest.h"
+#include "tr064_http.h"
+#include "tr064_xml.h"
+
+namespace tr064 {
+
+enum class Result {
+  Ok,
+  Unreachable,  // could not connect: router off, wrong address, or rebooting
+  Timeout,      // connected but no reply: router busy or hung
+  AuthFailed,   // wrong user or password, or the user lacks the right
+  Fault,        // router replied with a SOAP fault; see lastFaultCode()
+  BadResponse,  // reply could not be understood
+  NoService,    // the router does not offer this service
+};
+
+const char* resultName(Result r);
+
+struct DeviceInfo {
+  std::string modelName, softwareVersion, hardwareVersion;
+  uint32_t uptimeSeconds = 0;
+};
+
+struct WanStatus {
+  std::string connectionStatus;  // "Connected", "Connecting", "Disconnected", ...
+  std::string lastError;
+  uint32_t uptimeSeconds = 0;
+  bool connected() const { return connectionStatus == "Connected"; }
+};
+
+struct LinkProperties {
+  std::string accessType;          // e.g. "DSL", "Ethernet", "PON" (router-specific)
+  std::string physicalLinkStatus;  // "Up", "Down", "Initializing", ...
+  uint32_t downstreamMaxBitRate = 0;
+  uint32_t upstreamMaxBitRate = 0;
+};
+
+struct HostEntry {
+  std::string hostName, ipAddress, macAddress, interfaceType;
+  bool active = false;
+};
+
+struct WlanInfo {
+  std::string ssid, status;
+  bool enabled = false;
+  int channel = 0;
+};
+
+class Client {
+ public:
+  // cnonceSeed only needs to differ between boots (e.g. esp_random()).
+  Client(Transport& transport, std::string user, std::string password, uint32_t cnonceSeed = 1);
+
+  // Reads /tr64desc.xml and records each service's control URL.
+  // Called automatically by the first call() if needed.
+  Result discover();
+  bool hasService(const std::string& serviceType) const;
+  // Forget discovered services (e.g. after a router reboot or firmware update).
+  void reset();
+
+  // Generic SOAP call. `serviceType` is the full URN.
+  Result call(const std::string& serviceType, const std::string& action, const Args& in, Args& out);
+
+  Result getDeviceInfo(DeviceInfo& out);
+  Result getWanStatus(WanStatus& out);
+  Result getExternalIp(std::string& out);
+  Result getLinkProperties(LinkProperties& out);
+  // Standard 32-bit counters: they wrap, so compute rates with RateMeter.
+  Result getTotalBytes(uint32_t& received, uint32_t& sent);
+  Result getHostCount(int& out);
+  Result getHost(int index, HostEntry& out);
+  // n is the WLANConfiguration instance (1, 2, 3...). Which one is the guest
+  // network depends on the router model: check its tr64desc.xml.
+  Result getWlanInfo(int n, WlanInfo& out);
+  Result getWlanPassphrase(int n, std::string& out);
+  Result setWlanPassphrase(int n, const std::string& passphrase);
+  Result reconnect();  // WANIPConnection ForceTermination
+  Result reboot();     // DeviceConfig Reboot (needs its own user right)
+
+  int lastFaultCode() const { return faultCode_; }
+  const std::string& lastFaultText() const { return faultText_; }
+
+  static const char* const kDeviceInfo;
+  static const char* const kDeviceConfig;
+  static const char* const kWanIp;
+  static const char* const kWanCommon;
+  static const char* const kHosts;
+  static std::string wlanService(int n);
+
+ private:
+  Result sendWithAuth(HttpRequest& req, HttpResponse& resp);
+  static Result fromTransport(TransportError e);
+  std::string nextCnonce();
+
+  Transport& transport_;
+  std::string user_, password_;
+  std::map<std::string, std::string> controlUrls_;  // service type -> control URL
+  DigestChallenge challenge_;
+  uint32_t nc_ = 0;
+  uint32_t rng_;
+  int faultCode_ = 0;
+  std::string faultText_;
+};
+
+}  // namespace tr064

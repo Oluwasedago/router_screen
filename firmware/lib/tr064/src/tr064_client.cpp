@@ -1,0 +1,275 @@
+#include "tr064_client.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <utility>
+
+namespace tr064 {
+
+const char* const Client::kDeviceInfo = "urn:dslforum-org:service:DeviceInfo:1";
+const char* const Client::kDeviceConfig = "urn:dslforum-org:service:DeviceConfig:1";
+const char* const Client::kWanIp = "urn:dslforum-org:service:WANIPConnection:1";
+const char* const Client::kWanCommon = "urn:dslforum-org:service:WANCommonInterfaceConfig:1";
+const char* const Client::kHosts = "urn:dslforum-org:service:Hosts:1";
+
+std::string Client::wlanService(int n) {
+  return "urn:dslforum-org:service:WLANConfiguration:" + std::to_string(n);
+}
+
+const char* resultName(Result r) {
+  switch (r) {
+    case Result::Ok: return "Ok";
+    case Result::Unreachable: return "Unreachable";
+    case Result::Timeout: return "Timeout";
+    case Result::AuthFailed: return "AuthFailed";
+    case Result::Fault: return "Fault";
+    case Result::BadResponse: return "BadResponse";
+    case Result::NoService: return "NoService";
+  }
+  return "?";
+}
+
+namespace {
+
+std::string get(const Args& a, const char* key) {
+  for (const auto& kv : a)
+    if (kv.first == key) return kv.second;
+  return std::string();
+}
+
+uint32_t getU32(const Args& a, const char* key) {
+  return static_cast<uint32_t>(std::strtoul(get(a, key).c_str(), nullptr, 10));
+}
+
+bool getBool(const Args& a, const char* key) {
+  const std::string v = get(a, key);
+  return v == "1" || v == "true";
+}
+
+}  // namespace
+
+Client::Client(Transport& transport, std::string user, std::string password, uint32_t cnonceSeed)
+    : transport_(transport), user_(std::move(user)), password_(std::move(password)),
+      rng_(cnonceSeed ? cnonceSeed : 1) {}
+
+void Client::reset() {
+  controlUrls_.clear();
+  challenge_ = DigestChallenge();
+  nc_ = 0;
+}
+
+bool Client::hasService(const std::string& serviceType) const {
+  return controlUrls_.count(serviceType) != 0;
+}
+
+Result Client::fromTransport(TransportError e) {
+  switch (e) {
+    case TransportError::None: return Result::Ok;
+    case TransportError::Connect: return Result::Unreachable;
+    case TransportError::Timeout: return Result::Timeout;
+    case TransportError::Protocol: return Result::BadResponse;
+  }
+  return Result::BadResponse;
+}
+
+std::string Client::nextCnonce() {
+  // xorshift32: unpredictable enough for a cnonce on the home network.
+  rng_ ^= rng_ << 13;
+  rng_ ^= rng_ >> 17;
+  rng_ ^= rng_ << 5;
+  char buf[9];
+  std::snprintf(buf, sizeof buf, "%08x", static_cast<unsigned>(rng_));
+  return buf;
+}
+
+Result Client::discover() {
+  HttpRequest req;
+  req.method = "GET";
+  req.path = "/tr64desc.xml";
+  HttpResponse resp;
+  const Result r = fromTransport(transport_.send(req, resp));
+  if (r != Result::Ok) return r;
+  if (resp.status != 200) return Result::BadResponse;
+
+  controlUrls_.clear();
+  std::string inner;
+  size_t pos = 0, end = 0;
+  while (xmlFindElement(resp.body, "service", inner, pos, &end)) {
+    std::string type, url;
+    if (xmlFindText(inner, "serviceType", type) && xmlFindText(inner, "controlURL", url))
+      controlUrls_[type] = url;
+    pos = end;
+  }
+  return controlUrls_.empty() ? Result::BadResponse : Result::Ok;
+}
+
+Result Client::sendWithAuth(HttpRequest& req, HttpResponse& resp) {
+  const size_t baseHeaders = req.headers.size();
+  // Try at most twice: once with what we have, once with a fresh challenge.
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    req.headers.resize(baseHeaders);
+    if (challenge_.valid)
+      req.headers.emplace_back("Authorization", digestAuthorization(challenge_, user_, password_, req.method,
+                                                                    req.path, ++nc_, nextCnonce()));
+    const Result r = fromTransport(transport_.send(req, resp));
+    if (r != Result::Ok) return r;
+    if (resp.status != 401) return Result::Ok;
+
+    DigestChallenge fresh;
+    if (!parseDigestChallenge(resp.header("WWW-Authenticate"), fresh)) return Result::AuthFailed;
+    // A second 401 on a fresh nonce means the credentials are wrong,
+    // unless the server says the nonce was only stale.
+    const bool hadAuth = challenge_.valid;
+    challenge_ = fresh;
+    nc_ = 0;
+    if (hadAuth && attempt == 1 && !fresh.stale) return Result::AuthFailed;
+  }
+  return Result::AuthFailed;
+}
+
+Result Client::call(const std::string& serviceType, const std::string& action, const Args& in, Args& out) {
+  out.clear();
+  faultCode_ = 0;
+  faultText_.clear();
+  if (controlUrls_.empty()) {
+    const Result r = discover();
+    if (r != Result::Ok) return r;
+  }
+  const auto it = controlUrls_.find(serviceType);
+  if (it == controlUrls_.end()) return Result::NoService;
+
+  HttpRequest req;
+  req.method = "POST";
+  req.path = it->second;
+  req.headers.emplace_back("Content-Type", "text/xml; charset=\"utf-8\"");
+  req.headers.emplace_back("SOAPAction", "\"" + serviceType + "#" + action + "\"");
+  req.body = soapEnvelope(serviceType, action, in);
+
+  HttpResponse resp;
+  const Result r = sendWithAuth(req, resp);
+  if (r != Result::Ok) return r;
+  if (resp.status == 401) return Result::AuthFailed;
+
+  if (resp.status == 500) {
+    std::string code;
+    if (!xmlFindText(resp.body, "errorCode", code)) return Result::BadResponse;
+    faultCode_ = std::atoi(code.c_str());
+    xmlFindText(resp.body, "errorDescription", faultText_);
+    // Some routers answer a missing right with fault 606 (Action Not Authorized).
+    return faultCode_ == 606 ? Result::AuthFailed : Result::Fault;
+  }
+  if (resp.status != 200) return Result::BadResponse;
+
+  std::string inner;
+  if (!xmlFindElement(resp.body, action + "Response", inner)) return Result::BadResponse;
+  out = xmlChildren(inner);
+  return Result::Ok;
+}
+
+Result Client::getDeviceInfo(DeviceInfo& o) {
+  Args a;
+  const Result r = call(kDeviceInfo, "GetInfo", {}, a);
+  if (r != Result::Ok) return r;
+  o.modelName = get(a, "NewModelName");
+  o.softwareVersion = get(a, "NewSoftwareVersion");
+  o.hardwareVersion = get(a, "NewHardwareVersion");
+  o.uptimeSeconds = getU32(a, "NewUpTime");
+  return r;
+}
+
+Result Client::getWanStatus(WanStatus& o) {
+  Args a;
+  const Result r = call(kWanIp, "GetStatusInfo", {}, a);
+  if (r != Result::Ok) return r;
+  o.connectionStatus = get(a, "NewConnectionStatus");
+  o.lastError = get(a, "NewLastConnectionError");
+  o.uptimeSeconds = getU32(a, "NewUptime");
+  return r;
+}
+
+Result Client::getExternalIp(std::string& o) {
+  Args a;
+  const Result r = call(kWanIp, "GetExternalIPAddress", {}, a);
+  if (r == Result::Ok) o = get(a, "NewExternalIPAddress");
+  return r;
+}
+
+Result Client::getLinkProperties(LinkProperties& o) {
+  Args a;
+  const Result r = call(kWanCommon, "GetCommonLinkProperties", {}, a);
+  if (r != Result::Ok) return r;
+  o.accessType = get(a, "NewWANAccessType");
+  o.physicalLinkStatus = get(a, "NewPhysicalLinkStatus");
+  o.downstreamMaxBitRate = getU32(a, "NewLayer1DownstreamMaxBitRate");
+  o.upstreamMaxBitRate = getU32(a, "NewLayer1UpstreamMaxBitRate");
+  return r;
+}
+
+Result Client::getTotalBytes(uint32_t& received, uint32_t& sent) {
+  Args a;
+  Result r = call(kWanCommon, "GetTotalBytesReceived", {}, a);
+  if (r != Result::Ok) return r;
+  received = getU32(a, "NewTotalBytesReceived");
+  r = call(kWanCommon, "GetTotalBytesSent", {}, a);
+  if (r != Result::Ok) return r;
+  sent = getU32(a, "NewTotalBytesSent");
+  return r;
+}
+
+Result Client::getHostCount(int& o) {
+  Args a;
+  const Result r = call(kHosts, "GetHostNumberOfEntries", {}, a);
+  if (r == Result::Ok) o = static_cast<int>(getU32(a, "NewHostNumberOfEntries"));
+  return r;
+}
+
+Result Client::getHost(int index, HostEntry& o) {
+  Args a;
+  const Result r = call(kHosts, "GetGenericHostEntry", {{"NewIndex", std::to_string(index)}}, a);
+  if (r != Result::Ok) return r;
+  o.hostName = get(a, "NewHostName");
+  o.ipAddress = get(a, "NewIPAddress");
+  o.macAddress = get(a, "NewMACAddress");
+  o.interfaceType = get(a, "NewInterfaceType");
+  o.active = getBool(a, "NewActive");
+  return r;
+}
+
+Result Client::getWlanInfo(int n, WlanInfo& o) {
+  Args a;
+  const Result r = call(wlanService(n), "GetInfo", {}, a);
+  if (r != Result::Ok) return r;
+  o.ssid = get(a, "NewSSID");
+  o.status = get(a, "NewStatus");
+  o.enabled = getBool(a, "NewEnable");
+  o.channel = static_cast<int>(getU32(a, "NewChannel"));
+  return r;
+}
+
+Result Client::getWlanPassphrase(int n, std::string& o) {
+  Args a;
+  const Result r = call(wlanService(n), "GetSecurityKeys", {}, a);
+  if (r == Result::Ok) o = get(a, "NewKeyPassphrase");
+  return r;
+}
+
+Result Client::setWlanPassphrase(int n, const std::string& passphrase) {
+  // Expected to need all key arguments; WEP keys left empty.
+  Args a;
+  return call(wlanService(n), "SetSecurityKeys",
+              {{"NewWEPKey0", ""}, {"NewWEPKey1", ""}, {"NewWEPKey2", ""}, {"NewWEPKey3", ""},
+               {"NewPreSharedKey", ""}, {"NewKeyPassphrase", passphrase}},
+              a);
+}
+
+Result Client::reconnect() {
+  Args a;
+  return call(kWanIp, "ForceTermination", {}, a);
+}
+
+Result Client::reboot() {
+  Args a;
+  return call(kDeviceConfig, "Reboot", {}, a);
+}
+
+}  // namespace tr064

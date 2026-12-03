@@ -1,0 +1,371 @@
+// Host tests for the TR-064 client and the model layer.
+//
+//   test_host                 unit tests only
+//   test_host 127.0.0.1 49000 unit tests, then integration tests against a
+//                             running mock (see tests/host/README.md for flags)
+//
+// Exit code 0 when everything passes.
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+
+#include "model.h"
+#include "socket_transport.h"
+#include "tr064_client.h"
+#include "tr064_digest.h"
+#include "tr064_http.h"
+#include "tr064_md5.h"
+#include "tr064_xml.h"
+
+using namespace tr064;
+
+static int g_fail = 0, g_pass = 0;
+#define CHECK(cond)                                                     \
+  do {                                                                  \
+    if (cond) {                                                         \
+      ++g_pass;                                                         \
+    } else {                                                            \
+      ++g_fail;                                                         \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);       \
+    }                                                                   \
+  } while (0)
+#define CHECK_EQ_STR(a, b) CHECK(std::string(a) == std::string(b))
+#define CHECK_RESULT(expr, want)                                                         \
+  do {                                                                                   \
+    const Result r_ = (expr);                                                            \
+    if (r_ != (want)) std::printf("  got %s, want %s\n", resultName(r_), resultName(want)); \
+    CHECK(r_ == (want));                                                                 \
+  } while (0)
+
+static void sleepMs(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+static uint32_t nowMs() {
+  using namespace std::chrono;
+  return static_cast<uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+// ---- unit tests -------------------------------------------------------------
+
+static void testMd5() {
+  CHECK_EQ_STR(md5Hex(""), "d41d8cd98f00b204e9800998ecf8427e");
+  CHECK_EQ_STR(md5Hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
+  CHECK_EQ_STR(md5Hex("The quick brown fox jumps over the lazy dog"), "9e107d9d372bb6826bd81d3542a419d6");
+  CHECK_EQ_STR(md5Hex(std::string(64, 'a')), "014842d480b571495a4a0363793f7367");
+}
+
+static void testDigest() {
+  // RFC 2617 section 3.5 example.
+  DigestChallenge ch;
+  CHECK(parseDigestChallenge(
+      "Digest realm=\"testrealm@host.com\", qop=\"auth,auth-int\", "
+      "nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"",
+      ch));
+  CHECK(ch.qopAuth);
+  CHECK_EQ_STR(ch.realm, "testrealm@host.com");
+  const std::string h = digestAuthorization(ch, "Mufasa", "Circle Of Life", "GET", "/dir/index.html", 1, "0a4f113b");
+  CHECK(h.find("response=\"6629fae49393a05397450978507c4ef1\"") != std::string::npos);
+  CHECK(h.find("nc=00000001") != std::string::npos);
+  CHECK(h.find("opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"") != std::string::npos);
+
+  CHECK(!parseDigestChallenge("Basic realm=\"x\"", ch));
+  CHECK(!parseDigestChallenge("Digest realm=\"x\", nonce=\"n\", algorithm=SHA-256", ch));
+  CHECK(parseDigestChallenge("Digest realm=\"x\", nonce=\"n\", stale=TRUE", ch));
+  CHECK(ch.stale && !ch.qopAuth);
+}
+
+static void testXml() {
+  const std::string desc =
+      "<root><device><serviceList><service><serviceType>urn:a:1</serviceType>"
+      "<controlURL>/a</controlURL></service></serviceList><deviceList><device><serviceList>"
+      "<service><serviceType>urn:b:1</serviceType><controlURL>/b</controlURL></service>"
+      "</serviceList></device></deviceList></device></root>";
+  std::string inner, text;
+  size_t end = 0;
+  CHECK(xmlFindElement(desc, "service", inner, 0, &end));
+  CHECK(xmlFindText(inner, "controlURL", text) && text == "/a");
+  CHECK(xmlFindElement(desc, "service", inner, end, &end));
+  CHECK(xmlFindText(inner, "serviceType", text) && text == "urn:b:1");
+  CHECK(!xmlFindElement(desc, "service", inner, end));
+
+  // Nested same-name elements, prefixes, self-closing tags and entities.
+  CHECK(xmlFindElement("<a><a>x</a>y</a>", "a", inner) && inner == "<a>x</a>y");
+  CHECK(xmlFindText("<u:R><NewName>A &amp; B &lt;3 &#233;</NewName></u:R>", "NewName", text));
+  CHECK_EQ_STR(text, "A & B <3 \xC3\xA9");
+  const Args kids = xmlChildren("<NewA>1</NewA><NewEmpty/><NewB>two</NewB>");
+  CHECK(kids.size() == 3 && kids[0].first == "NewA" && kids[1].second.empty() && kids[2].second == "two");
+
+  const std::string env = soapEnvelope("urn:x:1", "Do", {{"NewIndex", "3"}, {"NewText", "a<b"}});
+  CHECK(env.find("<u:Do xmlns:u=\"urn:x:1\"><NewIndex>3</NewIndex><NewText>a&lt;b</NewText></u:Do>") !=
+        std::string::npos);
+}
+
+static void testHttp() {
+  HttpResponse r;
+  CHECK(httpParseResponse("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-A: b\r\n\r\nhello", r));
+  CHECK(r.status == 200 && r.body == "hello" && r.header("x-a") == "b");
+  CHECK(httpParseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\n\r\n", r));
+  CHECK_EQ_STR(r.body, "hello world");
+  CHECK(!httpParseResponse("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort", r));
+  CHECK(!httpParseResponse("garbage", r));
+
+  HttpRequest q;
+  q.method = "POST";
+  q.path = "/x";
+  q.body = "abc";
+  const std::string s = httpSerialize(q, "h:1");
+  CHECK(s.find("POST /x HTTP/1.1\r\nHost: h:1\r\n") == 0);
+  CHECK(s.find("Content-Length: 3\r\n") != std::string::npos);
+}
+
+static void testRateMeter() {
+  model::RateMeter m(100e6);  // 100 Mbit/s max
+  CHECK(!m.sample(1000, 0));  // first sample: baseline only
+  CHECK(m.sample(1000 + 1250000, 1000));  // 1.25 MB in 1 s = 10 Mbit/s
+  CHECK(std::fabs(m.mbps() - 10.0) < 1e-6);
+  // Counter wraps: 250000 bytes below 2^32, then 1000000 after the wrap = 1.25 MB.
+  model::RateMeter w(100e6);
+  w.sample(static_cast<uint32_t>(4294967296ull - 250000u), 5000);
+  CHECK(w.sample(1000000u, 6000));  // 1.25 MB across the wrap
+  CHECK(std::fabs(w.mbps() - 10.0) < 1e-6);
+  // Implausible jump (router rebooted, counter reset) gives no rate.
+  CHECK(!w.sample(500u, 7000));
+  CHECK(!w.valid());
+  CHECK(w.sample(500u + 125000u, 8000));  // then recovers: 1 Mbit/s
+  CHECK(std::fabs(w.mbps() - 1.0) < 1e-6);
+  // A gap so long the counter may have wrapped twice gives no rate.
+  model::RateMeter g(1e9);
+  g.sample(0, 0);
+  CHECK(!g.sample(1000, 40000));
+  // millis() wrap.
+  model::RateMeter t(100e6);
+  t.sample(0, 0xFFFFFF00u);
+  CHECK(t.sample(125000, 0xFFFFFF00u + 1000u));
+  CHECK(std::fabs(t.mbps() - 1.0) < 1e-6);
+}
+
+static void testMood() {
+  using model::Mood;
+  model::Observation ok;
+  ok.routerReachable = true;
+  ok.wanUp = true;
+  ok.latencyMs = 12;
+  model::Observation slow = ok;
+  slow.latencyMs = 140;
+  model::Observation wanDown = ok;
+  wanDown.wanUp = false;
+  model::Observation dead;  // router unreachable
+
+  CHECK(model::MoodEngine::classify(ok) == Mood::Happy);
+  CHECK(model::MoodEngine::classify(slow) == Mood::Meh);
+  CHECK(model::MoodEngine::classify(wanDown) == Mood::Worried);
+  CHECK(model::MoodEngine::classify(dead) == Mood::Down);
+  model::Observation radiosOff = ok;
+  radiosOff.radiosOn = false;
+  CHECK(model::MoodEngine::classify(radiosOff) == Mood::Meh);
+
+  model::MoodEngine e;
+  CHECK(e.update(ok, 0) == Mood::Happy);  // first sample sets the mood
+  CHECK(e.update(wanDown, 2000) == Mood::Happy);
+  CHECK(e.update(wanDown, 4000) == Mood::Happy);
+  CHECK(e.update(wanDown, 6000) == Mood::Worried);  // third agreeing sample
+  // Flapping does not change the face.
+  CHECK(e.update(ok, 8000) == Mood::Worried);
+  CHECK(e.update(wanDown, 10000) == Mood::Worried);
+  CHECK(e.update(ok, 12000) == Mood::Worried);
+  CHECK(e.update(ok, 14000) == Mood::Worried);
+  CHECK(e.update(ok, 16000) == Mood::Happy);
+  // A disagreeing sample in the middle restarts the count.
+  CHECK(e.update(slow, 18000) == Mood::Happy);
+  CHECK(e.update(dead, 20000) == Mood::Happy);
+  CHECK(e.update(slow, 22000) == Mood::Happy);
+  CHECK(e.update(slow, 24000) == Mood::Happy);
+  CHECK(e.update(slow, 26000) == Mood::Meh);
+
+  // Reboot from the screen: immediate, held while the router is away,
+  // released as soon as it is back with WAN up.
+  e.rebootSent(30000);
+  CHECK(e.mood() == Mood::Rebooting);
+  CHECK(e.update(dead, 32000) == Mood::Rebooting);
+  CHECK(e.update(wanDown, 60000) == Mood::Rebooting);
+  CHECK(e.update(ok, 62000) == Mood::Happy);
+  // Held at most 3 minutes.
+  e.rebootSent(100000);
+  CHECK(e.update(dead, 100000 + 179000) == Mood::Rebooting);
+  CHECK(e.update(dead, 100000 + 181000) == Mood::Down);
+  // Uptime reset seen by the poller also means rebooting.
+  model::MoodEngine u;
+  u.update(ok, 0);
+  model::Observation back = wanDown;
+  back.routerUptimeReset = true;
+  CHECK(u.update(back, 1000) == Mood::Rebooting);
+}
+
+static void testScale() {
+  CHECK(model::scaleFor(87).top == 100);
+  CHECK(model::scaleFor(100).top == 100);
+  CHECK(model::scaleFor(101).top == 150);
+  CHECK(model::scaleFor(940).top == 1000);
+  CHECK(model::scaleFor(1e6).top == 10000);
+  const model::Scale& s = model::scaleFor(100);  // 0/10/25/50/100
+  CHECK(model::gaugeFraction(0, s) == 0);
+  CHECK(std::fabs(model::gaugeFraction(10, s) - 0.25) < 1e-9);
+  CHECK(std::fabs(model::gaugeFraction(37.5, s) - 0.625) < 1e-9);
+  CHECK(model::gaugeFraction(250, s) == 1);
+}
+
+static void testDiagnose() {
+  using model::Check;
+  using model::Node;
+  auto node = [](const model::DiagnoseResult& r, Node n) { return r.node[static_cast<int>(n)]; };
+  model::DiagnoseInput in;
+  in.internetMs = 11;
+  in.dnsMs = 18;
+  model::DiagnoseResult r = model::diagnose(in);
+  CHECK(r.verdict == model::Verdict::Ok && node(r, Node::Dns) == Check::Ok);
+
+  in.internetMs = 140;
+  in.dnsMs = 210;
+  r = model::diagnose(in);
+  CHECK(r.verdict == model::Verdict::Slow && node(r, Node::Internet) == Check::Warn);
+
+  in.wanUp = false;
+  r = model::diagnose(in);
+  CHECK(r.verdict == model::Verdict::WanDown && node(r, Node::Line) == Check::Bad && node(r, Node::Dns) == Check::Bad);
+
+  in.routerReachable = false;
+  r = model::diagnose(in);
+  CHECK(r.verdict == model::Verdict::RouterDown && node(r, Node::Router) == Check::Bad &&
+        node(r, Node::Line) == Check::Unknown);
+
+  in.rebooting = true;
+  CHECK(model::diagnose(in).verdict == model::Verdict::Rebooting);
+  in.screenWifiOk = false;
+  r = model::diagnose(in);
+  CHECK(r.verdict == model::Verdict::ScreenOffline && node(r, Node::Router) == Check::Unknown);
+
+  model::DiagnoseInput dns;
+  dns.dnsOk = false;
+  CHECK(model::diagnose(dns).verdict == model::Verdict::DnsDown);
+}
+
+// ---- integration tests against tools/mock_router --------------------------
+
+static bool setScenario(SocketTransport& t, const char* name) {
+  HttpRequest q;
+  q.method = "GET";
+  q.path = std::string("/_mock/scenario?name=") + name;
+  HttpResponse r;
+  return t.send(q, r) == TransportError::None && r.status == 200;
+}
+
+// Expects the mock to run with: --reboot-secs 2 --wan-sync-secs 1 --silent-hold 2
+static void testAgainstMock(const std::string& host, int port) {
+  SocketTransport t(host, port, 3000);
+  SocketTransport control(host, port, 3000);
+  Client c(t, "screen-user", "screen-user-password", 12345);
+  CHECK(setScenario(control, "normal"));
+
+  CHECK_RESULT(c.discover(), Result::Ok);
+  CHECK(c.hasService(Client::kHosts) && c.hasService(Client::wlanService(3)));
+
+  // The mock may still be resyncing its WAN (e.g. after a previous run's
+  // reboot test). Wait up to 5 s for it, so runs do not depend on each other.
+  WanStatus ws;
+  for (int i = 0; i < 50 && !(c.getWanStatus(ws) == Result::Ok && ws.connected()); ++i) sleepMs(100);
+
+  DeviceInfo di;
+  CHECK_RESULT(c.getDeviceInfo(di), Result::Ok);
+  CHECK_EQ_STR(di.modelName, "Mock Router");
+
+  Client bad(t, "screen-user", "wrong", 1);
+  CHECK_RESULT(bad.getDeviceInfo(di), Result::AuthFailed);
+
+  CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+  CHECK(ws.connected());
+  LinkProperties lp;
+  CHECK_RESULT(c.getLinkProperties(lp), Result::Ok);
+  CHECK(lp.physicalLinkStatus == "Up" && lp.downstreamMaxBitRate == 87000000u);
+  std::string ip;
+  CHECK_RESULT(c.getExternalIp(ip), Result::Ok);
+  CHECK(ip.rfind("203.0.113.", 0) == 0);
+
+  // Live rate from counters, the way the firmware will do it.
+  model::RateMeter dn(lp.downstreamMaxBitRate * 1.2);
+  uint32_t rx = 0, tx = 0;
+  CHECK_RESULT(c.getTotalBytes(rx, tx), Result::Ok);
+  dn.sample(rx, nowMs());
+  sleepMs(1500);
+  CHECK_RESULT(c.getTotalBytes(rx, tx), Result::Ok);
+  CHECK(dn.sample(rx, nowMs()));
+  CHECK(dn.mbps() > 0 && dn.mbps() < 87.0);
+  std::printf("  live download rate from mock: %.1f Mbit/s\n", dn.mbps());
+
+  int n = 0;
+  CHECK_RESULT(c.getHostCount(n), Result::Ok);
+  CHECK(n == 16);
+  HostEntry he;
+  CHECK_RESULT(c.getHost(0, he), Result::Ok);
+  CHECK(he.hostName == "Laptop" && he.active);
+  CHECK_RESULT(c.getHost(n, he), Result::Fault);
+  CHECK(c.lastFaultCode() == 713);
+
+  WlanInfo wi;
+  CHECK_RESULT(c.getWlanInfo(3, wi), Result::Ok);
+  CHECK(wi.ssid == "Maple-Guest" && wi.enabled);
+  CHECK_RESULT(c.setWlanPassphrase(3, "new-guest-pass"), Result::Ok);
+  std::string key;
+  CHECK_RESULT(c.getWlanPassphrase(3, key), Result::Ok);
+  CHECK_EQ_STR(key, "new-guest-pass");
+  CHECK_RESULT(c.getWlanInfo(9, wi), Result::NoService);
+
+  // WAN down: router answers, line is down.
+  CHECK(setScenario(control, "wan_down"));
+  CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+  CHECK(ws.connectionStatus == "Disconnected");
+  CHECK_RESULT(c.getLinkProperties(lp), Result::Ok);
+  CHECK(lp.physicalLinkStatus == "Down");
+
+  // Reconnect: WAN goes to Connecting, then back.
+  CHECK(setScenario(control, "normal"));
+  sleepMs(1200);
+  CHECK_RESULT(c.reconnect(), Result::Ok);
+  CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+  CHECK(ws.connectionStatus == "Connecting");
+
+  // Silent: connected but no reply.
+  CHECK(setScenario(control, "silent"));
+  t.setTimeoutMs(800);
+  CHECK_RESULT(c.getDeviceInfo(di), Result::Timeout);
+  t.setTimeoutMs(3000);
+  CHECK(setScenario(control, "normal"));
+
+  // Reboot: reply, then away, then back with uptime reset.
+  sleepMs(1200);
+  CHECK_RESULT(c.reboot(), Result::Ok);
+  sleepMs(800);
+  CHECK(c.getDeviceInfo(di) != Result::Ok);
+  sleepMs(2500);
+  CHECK_RESULT(c.getDeviceInfo(di), Result::Ok);
+  CHECK(di.uptimeSeconds <= 2);
+}
+
+int main(int argc, char** argv) {
+  testMd5();
+  testDigest();
+  testXml();
+  testHttp();
+  testRateMeter();
+  testMood();
+  testScale();
+  testDiagnose();
+  std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
+
+  if (argc >= 3) {
+    const int before = g_fail;
+    testAgainstMock(argv[1], std::atoi(argv[2]));
+    std::printf("mock tests: %s\n", g_fail == before ? "passed" : "FAILED");
+  }
+  return g_fail == 0 ? 0 : 1;
+}

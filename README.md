@@ -2,7 +2,7 @@
 
 Your own personal router screen: a small ESP32-S3 touch display that sits beside your home router and shows what is really going on.
 
-> **Status: design and simulator stage.** The UI is designed and runs in a browser simulator. The firmware is a skeleton. Nothing here has been run on real hardware yet.
+> **Status: design and simulator stage.** The UI is designed and runs in a browser simulator. A mock router and the router client are being built on the PC. The firmware is a skeleton. Nothing here has been run on real hardware or a real router yet.
 
 ![Home screen](media/home.png)
 
@@ -21,7 +21,10 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 | Path | What |
 |---|---|
 | `simulator/index.html` | The whole UI and power logic as one HTML file. Open it in a browser. |
-| `firmware/` | ESP32-S3 firmware skeleton (PlatformIO). |
+| `firmware/` | ESP32-S3 firmware (PlatformIO). `lib/tr064` (router client) and `lib/model` (rates, mood, scale, diagnose) are portable C++; `src/` is still a skeleton. |
+| `tools/mock_router/` | Mock TR-064 router for development: five scenarios, digest auth, made-up data. |
+| `tools/router_probe.py` | Read-only check of a real router's TR-064 services and actions. |
+| `tests/host/` | PC tests for the C++ libraries, including against the mock. |
 | `docs/` | Architecture, UI spec, hardware notes, router (TR-064) notes, verify-on-arrival checklist, roadmap. |
 | `CLAUDE.md` | Project guide for Claude Code: state, rules, next work. |
 | `media/` | Screenshots and a 30-second demo video. |
@@ -33,7 +36,7 @@ Open `simulator/index.html` in any modern browser. The controls let you switch l
 ## Hardware (planned)
 
 - Waveshare ESP32-S3-Touch-LCD-3.5 (3.5", 480×320 capacitive touch, landscape).
-- A router that exposes TR-064 (developed against a FRITZ!Box).
+- A router that exposes TR-064 (targets a FRITZ!Box; not yet tested against a real one).
 
 Details and open questions are in [docs/hardware.md](docs/hardware.md).
 

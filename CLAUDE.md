@@ -4,8 +4,9 @@ A small ESP32-S3 touch screen that shows the real status of a home router. Read 
 
 ## State
 - Done: UI design + browser simulator (`simulator/index.html`, one HTML file, vanilla JS, example data only).
-- Not done: everything on real hardware. `firmware/` is a skeleton. Nothing has run on the board yet.
-- Board: Waveshare ESP32-S3-Touch-LCD-3.5 (480×320 landscape). Router: developed against a FRITZ!Box via TR-064.
+- Phase 1 in progress: mock router (`tools/mock_router`, Python, tests pass), read-only probe (`tools/router_probe.py`), TR-064 client (`firmware/lib/tr064`) and model layer (`firmware/lib/model`) in portable C++17 with host tests in `tests/host`. Host tests compile (zig c++ / clang) and pass, including against the mock. Not yet built for the ESP32, and nothing has been checked against a real router.
+- Not done: everything on real hardware. `firmware/src/main.cpp` is a skeleton. Nothing has run on the board yet.
+- Board: Waveshare ESP32-S3-Touch-LCD-3.5 (480×320 landscape). Router: targets a FRITZ!Box via TR-064 (not yet tested against a real one).
 
 ## Ground rules
 - Never present unverified hardware or router facts as confirmed. Items in `docs/hardware.md` and `docs/router-tr064.md` are expected, not verified, until tested.
