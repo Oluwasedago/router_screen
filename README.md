@@ -22,7 +22,8 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 |---|---|
 | `simulator/index.html` | The whole UI and power logic as one HTML file. Open it in a browser. |
 | `firmware/` | ESP32-S3 firmware skeleton (PlatformIO). |
-| `docs/` | Architecture, hardware notes, router (TR-064) notes, verify-on-arrival checklist. |
+| `docs/` | Architecture, UI spec, hardware notes, router (TR-064) notes, verify-on-arrival checklist, roadmap. |
+| `CLAUDE.md` | Project guide for Claude Code: state, rules, next work. |
 | `media/` | Screenshots and a 30-second demo video. |
 
 ## Try the simulator
