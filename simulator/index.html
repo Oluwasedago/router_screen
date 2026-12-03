@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Router Status Screen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a hardware spec sheet. Three tabs; blocks are tappable chips grouped by layer; the simulator is the real 480x320 landscape screen scaled to fit. */
+:root{
+  --bg:#F2F5F6; --surface:#FFFFFF; --surface-2:#E8EDEF; --ink:#13222A; --muted:#566872; --line:#D3DCE1;
+  --data:#0A7C76; --power:#B15309; --input:#6A3FCB; --good:#1B8A4B; --warn:#A8610A; --bad:#C23B3B;
+  --shadow:0 10px 34px rgba(10,30,40,.22);
+  --f-body:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0D1519; --surface:#141F25; --surface-2:#1B2A32; --ink:#E4EDF1; --muted:#93A6B0; --line:#26363F;
+    --data:#3CC9BF; --power:#F0A13C; --input:#A58BFF; --good:#4CCB86; --warn:#F0B24B; --bad:#F27B7B;
+    --shadow:0 10px 34px rgba(0,0,0,.55);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0D1519; --surface:#141F25; --surface-2:#1B2A32; --ink:#E4EDF1; --muted:#93A6B0; --line:#26363F;
+  --data:#3CC9BF; --power:#F0A13C; --input:#A58BFF; --good:#4CCB86; --warn:#F0B24B; --bad:#F27B7B;
+  --shadow:0 10px 34px rgba(0,0,0,.55);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body);-webkit-text-size-adjust:100%}
+h1,h2,h3,h4,p,ul{margin:0}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--data);outline-offset:2px}
+.ic{flex:none;vertical-align:middle}
+.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+main.wrap{padding-bottom:110px;padding-top:16px}
+
+header.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+.titlebar{padding:12px 0 4px}
+h1{font-size:20px;line-height:1.2;font-weight:600;text-wrap:balance}
+.sub{color:var(--muted);font:12px var(--f-mono);margin-top:2px}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 12px 9px;color:var(--muted);font-weight:500;display:flex;gap:7px;align-items:center;white-space:nowrap;cursor:pointer}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--data)}
+[hidden]{display:none !important}
+@media (max-width:480px){.tabs{gap:0}.tabs .ic{display:none}.tabs button{padding:10px 11px 9px;font-size:14px}}
+.lead{color:var(--muted);max-width:68ch;margin-bottom:12px}
+
+.toolbar{display:grid;gap:10px;margin-bottom:14px}
+.legend,.filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.legend .lg{font:11px var(--f-mono);color:var(--muted);margin-right:2px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 11px;font-size:13px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.pill[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--c,var(--muted));display:inline-block}
+.badge{font:500 10.5px var(--f-mono);letter-spacing:.02em;border-radius:6px;padding:2px 6px;display:inline-block;width:fit-content;background:color-mix(in srgb,currentColor 13%,transparent)}
+.st-confirmed{color:var(--good)} .st-design{color:var(--data)} .st-verify{color:var(--warn)} .st-router{color:var(--bad)} .st-later{color:var(--muted)}
+.arch{display:grid;gap:16px}
+.map{display:grid;gap:6px;min-width:0}
+.zone,.board{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--surface)}
+.board{background:var(--surface-2);border:1.5px solid var(--ink)}
+.zh{font:500 12px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.zh small{font:inherit;text-transform:none;letter-spacing:0}
+.subh{font:500 12px var(--f-mono);color:var(--muted);margin:12px 0 6px;display:flex;align-items:center;gap:8px}
+.subh:first-of-type{margin-top:0}
+.subh::after{content:"";flex:1;height:1px;background:var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
+.chip{text-align:left;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--fc,var(--muted));border-radius:10px;padding:9px 10px;display:grid;gap:3px;cursor:pointer;min-width:0;transition:opacity .2s,box-shadow .2s}
+.chip-h{display:flex;gap:7px;align-items:center;font-weight:600;font-size:14px;line-height:1.2}
+.chip-h .ic{color:var(--fc,var(--muted))}
+.chip-s{font:11.5px/1.3 var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+.chip[aria-pressed="true"]{box-shadow:0 0 0 2px var(--ink)}
+.chip.linked{box-shadow:0 0 0 2px var(--fc,var(--data))}
+.chip.faint{opacity:.4}
+.chip.off{opacity:.28;filter:grayscale(1)}
+.conn{display:flex;gap:8px;align-items:center;color:var(--muted);font:12px/1.35 var(--f-mono);padding:2px 6px}
+.detail{background:var(--surface);border:1px solid var(--line);padding:16px;display:grid;gap:8px;align-content:start}
+.detail h3{font-size:18px;line-height:1.2}
+.detail h4{font:500 11.5px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+.detail ul{padding-left:18px;display:grid;gap:5px}
+.detail .verify{border-left:3px solid var(--warn);padding:2px 0 2px 10px}
+.d-top{display:flex;gap:12px;align-items:center}
+.d-top>div:nth-child(2){flex:1;min-width:0}
+.d-ic{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;background:color-mix(in srgb,var(--fc,var(--muted)) 16%,transparent);color:var(--fc,var(--muted))}
+.d-sub{font:12px var(--f-mono);color:var(--muted)}
+.d-close{background:none;border:1px solid var(--line);border-radius:9px;width:34px;height:34px;display:grid;place-items:center;cursor:pointer}
+.rel{display:flex;flex-wrap:wrap;gap:6px}
+.rel-b{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:13px;display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.hint{color:var(--muted)}
+@media (max-width:959px){
+  .detail{position:fixed;left:0;right:0;bottom:0;z-index:30;max-height:56vh;overflow:auto;border-radius:18px 18px 0 0;box-shadow:var(--shadow);transform:translateY(110%);transition:transform .25s ease}
+  .detail.open{transform:none}
+}
+@media (min-width:960px){
+  .arch{grid-template-columns:minmax(0,1fr) 380px;align-items:start}
+  .detail{position:sticky;top:112px;border-radius:14px;max-height:calc(100vh - 130px);overflow:auto}
+  .d-close{display:none}
+}
+
+.sim{display:grid;gap:16px}
+.devcol{display:grid;gap:12px;align-content:start;min-width:0}
+.ctlcol{display:grid;gap:12px;min-width:0;align-content:start}
+@media (min-width:1000px){
+  .sim{grid-template-columns:540px minmax(0,1fr);align-items:start}
+  .devcol{position:sticky;top:112px}
+}
+.devwrap{width:100%;display:flex;justify-content:center}
+.devbox{position:relative}
+.bezel{width:500px;height:340px;padding:10px;background:#05080A;border-radius:22px;box-shadow:var(--shadow),inset 0 0 0 2px #1b242a;transform-origin:top left;position:absolute;left:0;top:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
+.card h3{font:500 12px var(--f-mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+.note{font-size:13px;color:var(--muted);margin-top:8px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.btn{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;display:inline-flex;gap:7px;align-items:center;font-size:14px}
+.btn[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.sl{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;margin:12px 0 0;font-size:14px}
+.sl output{font:500 13px var(--f-mono);color:var(--ink)}
+.sl input{grid-column:1/-1;width:100%;accent-color:var(--data);margin:4px 0 0}
+.sl select{grid-column:1/-1;width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stat{background:var(--surface-2);border-radius:10px;padding:8px 10px;min-width:0}
+.stat .k{font:11px var(--f-mono);color:var(--muted)}
+.stat .v{font-weight:600;font-size:15px;overflow-wrap:anywhere}
+.tl{display:flex;height:24px;border-radius:8px;overflow:hidden;position:relative;background:var(--surface-2)}
+.tl i{display:block;height:100%}
+.tl .a{background:var(--data)} .tl .d{background:var(--power)} .tl .o{background:color-mix(in srgb,var(--muted) 45%,transparent)}
+.tl .mk{position:absolute;top:-3px;bottom:-3px;width:3px;background:var(--ink);border-radius:2px;left:0}
+.tl-l{display:flex;justify-content:space-between;font:11px var(--f-mono);color:var(--muted);margin-top:5px;gap:6px;flex-wrap:wrap}
+.bars{display:grid;gap:8px;margin-top:10px}
+.bar{display:grid;grid-template-columns:104px 1fr auto;gap:8px;align-items:center;font-size:13px}
+.bar.sel{font-weight:600}
+.bar .tr{height:12px;background:var(--surface-2);border-radius:6px;overflow:hidden}
+.bar .tr b{display:block;height:100%;background:var(--data);border-radius:6px;transition:width .3s}
+.bar .tr b.p{background:var(--power)}
+.bar .tr b.g{background:color-mix(in srgb,var(--muted) 60%,transparent)}
+.bar span:last-child{font:500 12px var(--f-mono)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:500 11px var(--f-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.scroll{overflow-x:auto}
+.fm{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.sm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:12px var(--f-mono)}
+.sm .st{border:1.5px solid var(--line);border-radius:999px;padding:5px 12px;font-weight:500}
+.sm .st.on{border-color:var(--data);color:var(--data);background:color-mix(in srgb,var(--data) 12%,transparent)}
+.sm .ar{color:var(--muted)}
+.mc-happy{--mc:#45D391}.mc-meh{--mc:#F4B84E}.mc-worried{--mc:#FF9A5A}.mc-down{--mc:#F5737C}.mc-rebooting{--mc:#6CAAFF}
+
+.plan{display:grid;gap:12px}
+@media (min-width:900px){.plan{grid-template-columns:minmax(0,1fr) 400px;align-items:start}}
+.ph{border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:14px;display:grid;gap:8px;margin-bottom:12px}
+.ph h3{font-size:16px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.ph h3 small{font:12px var(--f-mono);color:var(--muted)}
+.ck{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.ck input{margin-top:5px;width:18px;height:18px;accent-color:var(--data);flex:none}
+.ck span{min-width:0}
+.prog{height:10px;background:var(--surface-2);border-radius:6px;overflow:hidden;margin:6px 0 4px}
+.prog b{display:block;height:100%;background:var(--data);width:0;transition:width .3s}
+.oq{display:grid;gap:10px}
+.oq li{list-style:none}
+.oq ul{padding:0;display:grid;gap:10px}
+.oq button.go{background:none;border:0;padding:0;color:var(--data);text-decoration:underline;cursor:pointer;font-weight:600}
+.side{display:grid;gap:12px;align-content:start;min-width:0}
+.dims svg{width:100%;height:auto;display:block}
+.dims text{fill:var(--ink);font:11px var(--f-mono)}
+.dims .mut{fill:var(--muted)}
+.ktab{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin-top:8px}
+.ktab dt{color:var(--muted);font:12px var(--f-mono)}
+.ktab dd{margin:0}
+
+/* ===== the simulated device: 480x320 landscape. Palette: orange, plum, steel blue on a pale ground; dark plum at night ===== */
+.screen{--d-bg:#F2F5F9;--d-s1:#FFFFFF;--d-s2:#E7EDF3;--d-ink:#3C1E3B;--d-mut:#7D6C7C;--d-line:#DDE5EC;--d-acc:#FC7F22;--d-pur:#542B53;--d-onpur:#FFFFFF;--d-track:#B8CEDD;--d-ok:#2E9E6B;--d-warn:#E8B31F;--d-bad:#D6455D;--d-info:#5B8DB8;--d-rail:#542B53;--d-railink:#E6D8E6;--d-sh:0 1px 2px rgba(60,30,59,.10),0 6px 14px rgba(60,30,59,.07);
+  width:480px;height:320px;position:relative;overflow:hidden;border-radius:6px;background:var(--d-bg);color:var(--d-ink);font:14px/1.35 var(--f-body);display:flex;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.screen.dark{--d-bg:#1A0D1C;--d-s1:#2A1A2C;--d-s2:#3A2539;--d-ink:#F6EFF6;--d-mut:#B9A8BA;--d-line:#44304A;--d-acc:#FF8F3D;--d-pur:#CDAACB;--d-onpur:#2A1A2C;--d-track:#41294A;--d-ok:#4CD697;--d-warn:#F2C63F;--d-bad:#FF7A8F;--d-info:#7FB0DA;--d-rail:#12081A;--d-railink:#CBB9CC;--d-sh:none}
+.screen .mc-happy{--mc:var(--d-ok)}.screen .mc-meh{--mc:var(--d-warn)}.screen .mc-worried{--mc:var(--d-acc)}.screen .mc-down{--mc:var(--d-bad)}.screen .mc-rebooting{--mc:var(--d-info)}
+.screen button{cursor:pointer;font-family:inherit}
+.veil{position:absolute;inset:0;background:#000;pointer-events:none;transition:opacity .7s ease;z-index:9}
+.card2{background:var(--d-s1);border-radius:14px;box-shadow:var(--d-sh)}
+.screen.dark .card2{border:1px solid var(--d-line)}
+.rail{width:60px;flex:none;background:var(--d-rail);display:flex;flex-direction:column;padding:6px 0}
+.rail button{flex:1;background:none;border:0;color:var(--d-railink);display:grid;place-items:center;align-content:center;gap:3px;font:500 10.5px var(--f-body);position:relative;padding:0;opacity:.8}
+.rail button[aria-current="page"]{color:var(--d-acc);opacity:1}
+.rail button[aria-current="page"]::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--d-acc)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top2{height:36px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 14px}
+.top2 h2{font:600 17px var(--f-body);display:flex;align-items:center;gap:8px;color:var(--d-ink)}
+.top2 .r{display:flex;gap:10px;align-items:center;font:500 13px var(--f-mono);color:var(--d-mut)}
+.bk{background:var(--d-s1);box-shadow:var(--d-sh);border:0;color:var(--d-pur);width:28px;height:28px;border-radius:9px;display:grid;place-items:center;padding:0}
+.pd{width:7px;height:7px;border-radius:50%;background:var(--d-acc);opacity:.25;transition:opacity .25s}
+.pd.pulse{opacity:1}
+.body{flex:1;min-height:0;padding:2px 14px 12px;display:flex;flex-direction:column}
+.fb{display:grid;place-items:center;color:var(--mc)}
+.fb svg{display:block}
+.glyph{border-radius:50%;border:3.5px solid var(--mc);background:color-mix(in srgb,var(--mc) 14%,transparent);display:grid;place-items:center;color:var(--mc)}
+.hm{display:grid;grid-template-rows:1fr 62px;gap:8px;flex:1;min-height:0}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:0}
+.gc{display:grid;place-items:center;min-height:0;padding:2px}
+.gc svg{width:100%;height:100%;display:block}
+.gt{fill:none;stroke:var(--d-track);stroke-width:13;stroke-linecap:round}
+.gv{fill:none;stroke-width:13;stroke-linecap:round;transition:stroke-dasharray .7s ease,opacity .3s}
+.gv.dn{stroke:var(--d-acc)}.gv.up{stroke:var(--d-pur)}
+.gk{transition:transform .7s ease}
+.kn{fill:#fff;stroke-width:4.5}.kn.dn{stroke:var(--d-acc)}.kn.up{stroke:var(--d-pur)}
+.gl{font:500 10.5px var(--f-mono);fill:var(--d-mut)}
+.gnum{font:600 36px var(--f-body);fill:var(--d-ink);font-variant-numeric:tabular-nums}
+.gun{font:500 11px var(--f-mono);fill:var(--d-mut)}
+.gcap{font:600 11px var(--f-mono);letter-spacing:.09em;fill:var(--d-ink)}
+.gcap tspan{fill:var(--d-mut);font-weight:500;letter-spacing:0}
+.strip{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:6px 10px 6px 8px;border-left:5px solid var(--mc)}
+.strip .mood{font:600 17px/1.15 var(--f-body);color:var(--d-ink)}
+.strip .msub{font:11.5px/1.3 var(--f-body);color:var(--d-mut);margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.chips{display:flex;gap:6px}
+.chips div{background:var(--d-bg);border-radius:10px;padding:4px 6px;text-align:center;min-width:50px}
+.chips b{display:block;font:600 15px/1.2 var(--f-body)}
+.chips span{font:500 9.5px var(--f-mono);color:var(--d-mut);text-transform:uppercase;letter-spacing:.04em}
+.sub2{display:flex;justify-content:space-between;align-items:baseline;margin:0 2px 8px;font:500 12px var(--f-mono);color:var(--d-mut)}
+.sub2 b{font:600 15px var(--f-body);color:var(--d-ink)}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:6px 8px;flex:1;min-height:0}
+.dv{display:flex;align-items:center;gap:10px;padding:0 10px}
+.dv .di{width:32px;height:32px;border-radius:10px;background:color-mix(in srgb,var(--d-track) 50%,transparent);display:grid;place-items:center;color:var(--d-pur);flex:none}
+.dv .dn{flex:1;min-width:0}
+.dv .dn b{display:block;font-weight:500;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dv .dn span{font:11px var(--f-mono);color:var(--d-mut)}
+.sig{display:flex;gap:2px;align-items:flex-end;height:16px;flex:none}
+.sig i{width:4px;background:var(--d-track);border-radius:1px}
+.sig i.on{background:var(--d-pur)}
+.sig i:nth-child(1){height:6px}.sig i:nth-child(2){height:11px}.sig i:nth-child(3){height:16px}
+.stale{opacity:.4}
+.dg{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0}
+.verdict{border-left:5px solid var(--mc);border-radius:12px;padding:9px 12px;font-size:13.5px;line-height:1.35;background:var(--d-s1);box-shadow:var(--d-sh)}
+.chain{flex:1;display:grid;grid-template-columns:repeat(5,1fr);align-items:center}
+.nd{position:relative;display:grid;justify-items:center;gap:5px;text-align:center}
+.nd .c{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:var(--nb);color:var(--nf);position:relative;z-index:1;box-shadow:var(--d-sh)}
+.nd .bd{position:absolute;right:-5px;top:-5px;width:20px;height:20px;border-radius:50%;background:var(--bc);color:#fff;display:grid;place-items:center;border:2px solid var(--d-bg)}
+.nd::after{content:"";position:absolute;top:24px;left:calc(50% + 27px);width:calc(100% - 54px);height:4px;background:var(--cl);border-radius:2px}
+.nd:last-child::after{display:none}
+.nd b{font:600 13px var(--f-body)}
+.nd span{font:500 11px var(--f-mono);color:var(--d-mut)}
+.dgf{display:flex;justify-content:space-between;align-items:center;font:11px var(--f-mono);color:var(--d-mut)}
+.pbtn{background:var(--d-acc);border:0;color:#fff;border-radius:999px;padding:7px 14px;display:inline-flex;gap:7px;align-items:center;font:600 13px var(--f-body)}
+.acts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;flex:1;min-height:0}
+.ab{position:relative;overflow:hidden;color:var(--d-ink);display:grid;place-items:center;align-content:center;gap:8px;font-weight:600;text-align:center;padding:8px;font-size:14px;border-radius:14px;border:0}
+.ab small{font:500 11px var(--f-mono);color:var(--d-mut);display:block;margin-top:2px}
+.ab .ic{color:var(--d-acc)}
+.ab.pri{background:var(--d-acc);color:#fff}.ab.pri small{color:rgba(255,255,255,.85)}.ab.pri .ic{color:#fff}
+.ab.sec{background:var(--d-pur);color:var(--d-onpur)}.ab.sec small{color:color-mix(in srgb,var(--d-onpur) 75%,transparent)}.ab.sec .ic{color:var(--d-onpur)}
+.ab .fill{position:absolute;left:0;bottom:0;height:6px;width:0;background:var(--d-acc)}
+.ab.holding .fill{width:100%;transition:width 1.5s linear}
+.ab[aria-pressed="true"]{outline:2.5px solid var(--d-acc);outline-offset:-2.5px}
+.foot{font:11px var(--f-mono);color:var(--d-mut);text-align:center;margin-top:8px}
+.setg{display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:1;min-height:0;align-content:start}
+.setg h3{font:500 10.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--d-mut);margin:0 0 2px 2px}
+.srow{display:flex;align-items:center;gap:10px;height:37px;border-bottom:1px solid var(--d-line);width:100%;background:none;border-left:0;border-right:0;border-top:0;color:var(--d-ink);text-align:left;padding:0 2px;font-size:14px}
+.srow .ic{color:var(--d-pur)}
+.srow span.n{flex:1}
+.sw{width:38px;height:22px;border-radius:12px;background:var(--d-track);position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw.on{background:var(--d-acc)}
+.sw.on::after{transform:translateX(16px)}
+.brow{padding:6px 2px 8px;border-bottom:1px solid var(--d-line)}
+.brow .t{display:flex;align-items:center;gap:10px;margin-bottom:2px}
+.brow .t .ic{color:var(--d-pur)}
+.brow .t span{flex:1}
+.brow input{width:100%;accent-color:var(--d-acc);height:22px}
+.setf{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.lnk{display:flex;align-items:center;gap:10px;padding:0 12px;height:44px;border-radius:12px;color:var(--d-ink);text-align:left;font-size:14px;border:0}
+.lnk .ic:first-child{color:var(--d-acc)}
+.lnk .ic:last-child{color:var(--d-mut)}
+.lnk span{flex:1}
+.kvg{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(5,1fr);gap:6px 8px;flex:1;min-height:0}
+.kv{padding:5px 12px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.kv .k{font:500 10.5px var(--f-mono);color:var(--d-mut);text-transform:uppercase;letter-spacing:.05em}
+.kv .v{font:500 14px var(--f-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saver{flex:1;display:grid;grid-template-columns:176px 1fr;align-items:center;padding:0 30px 0 24px;gap:12px;background:#0E0612;position:relative}
+.sv-info{display:grid;gap:6px;min-width:0}
+.sv-clk{font:600 82px/1 var(--f-body);font-variant-numeric:tabular-nums;letter-spacing:-.03em;margin-left:-3px;color:#F6EFF6}
+.sv-date{font:500 17px var(--f-body);color:var(--d-mut)}
+.sv-st{display:inline-flex;gap:9px;align-items:center;padding:7px 14px;border-radius:999px;background:color-mix(in srgb,var(--mc) 18%,transparent);color:var(--mc);font:600 14px var(--f-body);width:fit-content;margin-top:4px;max-width:100%}
+.sv-st i{width:9px;height:9px;border-radius:50%;background:var(--mc);flex:none}
+.sv-tap{position:absolute;bottom:10px;left:0;right:0;text-align:center;font:11px var(--f-mono);color:var(--d-mut);opacity:.6}
+.toast{position:absolute;left:74px;right:14px;top:38px;background:var(--d-pur);color:var(--d-onpur);border-radius:12px;padding:8px 12px;font-size:13px;z-index:8;opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .2s;pointer-events:none}
+.toast.show{opacity:1;transform:none}
+.eyes{transform-box:fill-box;transform-origin:center;animation:blink 5s infinite}
+.spin{transform-box:fill-box;transform-origin:center;animation:spin 1.1s linear infinite}
+@keyframes blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.top2 .ssids{display:flex;gap:6px;margin-left:10px;min-width:0;flex:1}
+.ss{display:inline-flex;align-items:center;gap:5px;font:500 11px var(--f-mono);color:var(--d-pur);background:var(--d-s1);border-radius:999px;padding:3px 9px;max-width:128px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:var(--d-sh)}
+.ss.g{color:var(--d-acc)}.ss.off{color:var(--d-mut);opacity:.7}
+.pager{background:var(--d-s1);box-shadow:var(--d-sh);border:0;border-radius:999px;padding:3px 10px;color:var(--d-pur);font:600 12px var(--f-mono);display:inline-flex;align-items:center;gap:4px}
+.sub2{margin-bottom:5px!important}
+.dgrid{grid-template-rows:repeat(7,1fr)!important;gap:4px 8px!important}
+.dv{gap:8px!important;padding:0 8px!important}
+.dv .di{width:24px!important;height:24px!important;border-radius:8px!important}
+.dv .dn b{font-size:12.5px!important;line-height:1.15}
+.dv .dn span{font-size:10px!important;line-height:1.1;display:block}
+.dv .sig{height:12px}.dv .sig i{width:3px}.dv .sig i:nth-child(1){height:4px}.dv .sig i:nth-child(2){height:8px}.dv .sig i:nth-child(3){height:12px}
+.dv.away{opacity:.5}
+.gp{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
+.gcard{flex:1;padding:12px 16px;display:flex;flex-direction:column;justify-content:space-evenly}
+.gk2 span{display:block;font:500 10.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--d-mut)}
+.gk2 b{display:block;font:600 24px/1.2 var(--f-body);color:var(--d-ink)}
+.gk2 b.pw{font:600 28px/1.2 var(--f-mono);letter-spacing:.02em;color:var(--d-acc)}
+.gcard.off{align-items:center;justify-content:center;gap:6px;color:var(--d-mut);text-align:center}
+.gcard.off b{font:600 20px var(--f-body);color:var(--d-ink)}
+.gcard.off span{font:12px var(--f-mono)}
+.gbar{display:flex;align-items:center;gap:10px}
+.gbar .gn{flex:1;font:500 13px var(--f-body);color:var(--d-mut)}
+.sbtn{border:0;color:var(--d-ink);padding:9px 14px;border-radius:999px;font:600 13px var(--f-body)}
+.rbtn{display:inline-flex!important;grid-template-columns:none;gap:8px!important;padding:9px 16px!important;border-radius:999px!important;font-size:13px!important}
+.rbtn span{display:flex;flex-direction:column;align-items:flex-start;line-height:1.15}
+.rbtn small{margin-top:0!important;font-size:10px!important}
+.rbtn.holding .fill{width:100%;transition:width 1.5s linear}
+.spd{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
+.seg2{display:grid;grid-template-columns:1fr 1fr;background:var(--d-track);border-radius:999px;padding:3px;gap:3px}
+.seg2 button{border:0;border-radius:999px;background:none;color:var(--d-pur);font:600 14px var(--f-body);padding:8px}
+.seg2 button.on{background:var(--d-acc);color:#fff}
+.spi{flex:1;padding:12px 16px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.spi b{font:600 16px var(--f-body)}
+.spi p{font:13px/1.4 var(--f-body);color:var(--d-mut);margin:0}
+.spi .now{display:flex;gap:16px;font:12px var(--f-mono);color:var(--d-mut);align-items:baseline}
+.spi .now b{font:600 18px var(--f-body);color:var(--d-acc);margin-left:3px}
+.spi .cl{font:500 10.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--d-mut)}
+.chs{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:0;border-radius:999px;background:var(--d-bg);color:var(--d-pur);font:600 14px var(--f-mono);padding:8px 10px;min-width:48px}
+.chip.on{background:var(--d-acc);color:#fff}
+.setf{grid-template-columns:repeat(3,1fr)!important;gap:8px!important}
+.lnk{padding:0 8px!important;gap:6px!important;font-size:13px!important}
+
+.gcard{flex-direction:row!important;align-items:center;justify-content:space-between!important;gap:14px}
+.gtx{display:flex;flex-direction:column;justify-content:space-evenly;align-self:stretch;min-width:0;flex:1}
+.gk2 b{font-size:20px!important;white-space:nowrap}
+.gk2 b.pw{font-size:19px!important;letter-spacing:0!important}
+.gcard.off{flex-direction:column!important}
+.qr{flex:none;display:grid;justify-items:center;gap:3px}
+.qr svg{width:136px;height:136px;display:block;border-radius:8px}
+.qr small{font:500 10px var(--f-mono);color:var(--d-mut)}
+@media (prefers-reduced-motion:reduce){.eyes,.spin{animation:none}.veil,.detail,.sw,.sw::after,.toast,.gv,.gk{transition:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+<symbol id="i-gearcycle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.6"/><g stroke-width="2.6" stroke-linecap="butt"><path d="M12 5.7v1.6"/><path d="M12 5.7v1.6" transform="rotate(60 12 12)"/><path d="M12 5.7v1.6" transform="rotate(120 12 12)"/><path d="M12 5.7v1.6" transform="rotate(180 12 12)"/><path d="M12 5.7v1.6" transform="rotate(240 12 12)"/><path d="M12 5.7v1.6" transform="rotate(300 12 12)"/></g><path d="M3.3 16.6A9.6 9.6 0 0 1 16.6 3.3"/><path d="M20.7 7.4A9.6 9.6 0 0 1 7.4 20.7"/><path d="M16.2 7.2h4V3.2" /><path d="M7.8 16.8h-4v4"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14-4L4 9"/><path d="M4 4v5h5"/><path d="M4 13a8 8 0 0 0 14 4l2-2"/><path d="M20 20v-5h-5"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v3"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="10" y="10" width="4" height="4"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+<symbol id="i-hand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 9.5a1.5 1.5 0 0 1 3 0V11"/><path d="M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2.2-4a1.5 1.5 0 0 1 2.5-1.6L9 15"/></symbol>
+<symbol id="i-motion" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="16" rx="2"/><path d="M4 8v8M20 8v8"/></symbol>
+<symbol id="i-database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+<symbol id="i-router" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M11 16.5h.01M8 13V7M16 13V7"/></symbol>
+<symbol id="i-tablet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+<symbol id="i-smile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14a4 4 0 0 0 8 0M9 9.5h.01M15 9.5h.01"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></symbol>
+<symbol id="i-arrow-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15M6 13l6 6 6-6"/></symbol>
+<symbol id="i-arrow-dn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v13M6 13l6 6 6-6"/></symbol>
+<symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6M6 11l6-6 6 6"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/></symbol>
+<symbol id="i-chev-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="i-chev-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+</defs></svg>
+
+<header class="top"><div class="wrap">
+  <div class="titlebar">
+    <h1>Router Status Screen</h1>
+    <p class="sub">ESP32-S3 · 3.5″ touch, landscape 480×320 · FRITZ!Box 5690 Pro</p>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" id="t-architecture" data-tab="architecture" aria-controls="p-architecture" aria-selected="true"><svg class="ic" width="18" height="18"><use href="#i-layers"/></svg>Architecture</button>
+    <button role="tab" id="t-screen-power" data-tab="screen-power" aria-controls="p-screen-power" aria-selected="false"><svg class="ic" width="18" height="18"><use href="#i-gauge"/></svg>Screen &amp; power</button>
+    <button role="tab" id="t-build-plan" data-tab="build-plan" aria-controls="p-build-plan" aria-selected="false"><svg class="ic" width="18" height="18"><use href="#i-list"/></svg>Build plan</button>
+  </nav>
+</div></header>
+
+<main class="wrap">
+<section id="p-architecture" role="tabpanel" aria-labelledby="t-architecture">
+  <p class="lead">Tap any block to see what it does, what it talks to and what is still unverified. Filter by flow to follow data, power or input paths.</p>
+  <div class="toolbar">
+    <div class="legend" id="legend" aria-label="Status legend"></div>
+    <div class="filters" id="filters" role="group" aria-label="Highlight a flow"></div>
+  </div>
+  <div class="arch">
+    <div class="map" id="map"></div>
+    <aside class="detail" id="detail" aria-live="polite"></aside>
+  </div>
+</section>
+
+<section id="p-screen-power" role="tabpanel" aria-labelledby="t-screen-power" hidden>
+  <p class="lead">A working model of the screen in its real landscape orientation. Tap it, let it idle until the clock screensaver appears, change the situation, and watch brightness, polling and power draw follow. The gauges show live traffic, so they move as the line is used. All router data is example data.</p>
+  <div class="sim">
+    <div class="devcol">
+      <div class="devwrap" id="devwrap"><div class="devbox" id="devbox"><div class="bezel" id="bezel"><div class="screen" id="screen" aria-label="Simulated router screen"></div></div></div></div>
+      <div class="card">
+        <h3>Idle timeline</h3>
+        <div class="tl" id="tl"><i class="a" id="tl-a"></i><i class="d" id="tl-d"></i><i class="o" id="tl-o"></i><span class="mk" id="tl-mk"></span></div>
+        <div class="tl-l"><span>Active</span><span>Clock screensaver</span><span>Off</span></div>
+        <p class="note" id="tl-note"></p>
+      </div>
+    </div>
+    <div class="ctlcol">
+      <div class="card">
+        <h3>Try it</h3>
+        <div class="seg" id="seg-scn" role="group" aria-label="Router situation">
+          <button class="btn" data-scn="ok" aria-pressed="true">All good</button>
+          <button class="btn" data-scn="slow" aria-pressed="false">Slow</button>
+          <button class="btn" data-scn="wanDown" aria-pressed="false">Internet down</button>
+          <button class="btn" data-scn="routerDown" aria-pressed="false">Router silent</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="b-burst"><svg class="ic" width="18" height="18"><use href="#i-arrow-dn"/></svg>Download burst</button>
+          <button class="btn" id="b-saver"><svg class="ic" width="18" height="18"><use href="#i-clock"/></svg>Show screensaver now</button>
+          <button class="btn" id="b-knock"><svg class="ic" width="18" height="18"><use href="#i-motion"/></svg>Knock on wall</button>
+          <button class="btn" id="b-skip"><svg class="ic" width="18" height="18"><use href="#i-clock"/></svg>Skip 30 s</button>
+        </div>
+        <div class="row" role="group" aria-label="Example line type">
+          <button class="btn" data-line="DSL" aria-pressed="true">DSL 87/37</button>
+          <button class="btn" data-line="Fibre500" aria-pressed="false">Fibre 500</button>
+          <button class="btn" data-line="Fibre" aria-pressed="false">Fibre 1 Gbit</button>
+        </div>
+        <p class="note" id="wakeMsg" aria-live="polite">Settings → About router shows what the router reports. Reboot needs a 1.5 s hold. The first tap on the screensaver only wakes the screen.</p>
+      </div>
+      <div class="card">
+        <h3>Live readout</h3>
+        <div class="stats">
+          <div class="stat"><div class="k">Power state</div><div class="v" id="ro-state">-</div></div>
+          <div class="stat"><div class="k">Backlight</div><div class="v" id="ro-bl">-</div></div>
+          <div class="stat"><div class="k">CPU</div><div class="v" id="ro-cpu">-</div></div>
+          <div class="stat"><div class="k">Wi-Fi radio</div><div class="v" id="ro-wifi">-</div></div>
+          <div class="stat"><div class="k">Router poll</div><div class="v" id="ro-poll">-</div></div>
+          <div class="stat"><div class="k">Draw (estimate)</div><div class="v" id="ro-w">-</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Power profile</h3>
+        <label class="sl" for="r-brightness"><span>Brightness, awake</span><output id="o-brightness"></output><input type="range" id="r-brightness" min="5" max="100" step="5"></label>
+        <label class="sl" for="r-dimLevel"><span>Brightness, screensaver</span><output id="o-dimLevel"></output><input type="range" id="r-dimLevel" min="1" max="40" step="1"></label>
+        <label class="sl" for="r-dimAfter"><span>Screensaver after idle</span><output id="o-dimAfter"></output><input type="range" id="r-dimAfter" min="10" max="180" step="5"></label>
+        <label class="sl" for="r-offAfter"><span>Screen off after idle (only with clock screensaver off)</span><output id="o-offAfter"></output><input type="range" id="r-offAfter" min="30" max="900" step="15"></label>
+        <label class="sl" for="r-nightLevel"><span>Night brightness</span><output id="o-nightLevel"></output><input type="range" id="r-nightLevel" min="1" max="20" step="1"></label>
+        <label class="sl" for="r-nightStart"><span>Night starts</span><output id="o-nightStart"></output><input type="range" id="r-nightStart" min="1080" max="1410" step="30"></label>
+        <label class="sl" for="r-nightEnd"><span>Night ends</span><output id="o-nightEnd"></output><input type="range" id="r-nightEnd" min="240" max="600" step="30"></label>
+        <label class="sl" for="r-clock"><span>Time of day (simulated)</span><output id="o-clock"></output><input type="range" id="r-clock" min="0" max="1435" step="5"></label>
+        <label class="sl" for="s-warp"><span>Time warp</span><output id="o-warp"></output>
+          <select id="s-warp"><option value="1">1× real time</option><option value="5" selected>5× faster</option><option value="20">20× faster</option><option value="60">60× faster</option></select></label>
+        <p class="note">Smileys, clock screensaver, auto-dim, night window, wake sources and chime are switches on the screen's own Settings page.</p>
+      </div>
+      <div class="card">
+        <h3>Energy estimate</h3>
+        <label class="sl" for="r-touches"><span>Wake-ups per day</span><output id="o-touches"></output><input type="range" id="r-touches" min="0" max="120" step="2"></label>
+        <div class="bars" id="en-bars"></div>
+        <p class="note" id="en-note"></p>
+        <p class="note">Planning figures, not measurements: core 0.50 W awake, 0.32 W in the screensaver, 0.22 W off with Wi-Fi sleeping, plus up to 0.45 W for the backlight. Replace them with USB-meter readings on arrival.</p>
+      </div>
+      <div class="card">
+        <h3>How the face is chosen</h3>
+        <div class="scroll"><table>
+          <thead><tr><th>Face</th><th>Rule (starting values)</th><th>Wakes</th></tr></thead>
+          <tbody id="face-rows"></tbody>
+        </table></div>
+        <p class="note">The clock screensaver shows the same live face, so the colour tells you the connection state from across the room. A mood changes only after 3 consecutive samples agree. Thresholds are defaults to tune with real data.</p>
+      </div>
+      <div class="card">
+        <h3>Power state machine</h3>
+        <div class="sm" id="sm"></div>
+        <p class="note" id="sm-note"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="p-build-plan" role="tabpanel" aria-labelledby="t-build-plan" hidden>
+  <p class="lead">Order of work, starting with what you can do before the board and the router arrive. Ticks are saved in this browser only.</p>
+  <div class="plan">
+    <div>
+      <div class="card" style="margin-bottom:12px"><h3>Overall progress</h3><div class="prog"><b id="prog-b"></b></div><p class="note" id="prog-t"></p></div>
+      <div id="phases"></div>
+    </div>
+    <div class="side">
+      <div class="card dims"><h3>Board dimensions (mm)</h3><div id="dims"></div>
+        <dl class="ktab">
+          <dt>Outline</dt><dd>92.44 × 61.00, corner radius 6.00</dd>
+          <dt>Visible area</dt><dd>73.44 × 48.96</dd>
+          <dt>Glass</dt><dd>1.10 thick; 11.50 overall thickness</dd>
+          <dt>Mounting</dt><dd>4 × M2, 72.00 × 48.50 apart</dd>
+        </dl>
+        <p class="note">From Waveshare's drawing of the Rev 2.0 board. Hole and window positions are worked out from the drawing's spacing and edge distances, so check them with calipers before cutting the case. The drawing shows the board, not the supplied case.</p>
+      </div>
+      <div class="card"><h3>Open questions for arrival day</h3><ul class="oq" id="oq"></ul></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+// Copyright (c) 2009 Kazuhiko Arase
+// Licensed under the MIT license:
+var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],f={},c=function(t,r){o=function(t){for(var r=new Array(t),e=0;e<t;e+=1){r[e]=new Array(t);for(var n=0;n<t;n+=1)r[e][n]=null}return r}(i=4*e+17),l(0,0),l(i-7,0),l(0,i-7),s(),h(),d(t,r),e>=7&&v(t),null==a&&(a=p(e,n,u)),w(a,r)},l=function(t,r){for(var e=-1;e<=7;e+=1)if(!(t+e<=-1||i<=t+e))for(var n=-1;n<=7;n+=1)r+n<=-1||i<=r+n||(o[t+e][r+n]=0<=e&&e<=6&&(0==n||6==n)||0<=n&&n<=6&&(0==e||6==e)||2<=e&&e<=4&&2<=n&&n<=4)},h=function(){for(var t=8;t<i-8;t+=1)null==o[t][6]&&(o[t][6]=t%2==0);for(var r=8;r<i-8;r+=1)null==o[6][r]&&(o[6][r]=r%2==0)},s=function(){for(var t=B.getPatternPosition(e),r=0;r<t.length;r+=1)for(var n=0;n<t.length;n+=1){var i=t[r],a=t[n];if(null==o[i][a])for(var u=-2;u<=2;u+=1)for(var f=-2;f<=2;f+=1)o[i+u][a+f]=-2==u||2==u||-2==f||2==f||0==u&&0==f}},v=function(t){for(var r=B.getBCHTypeNumber(e),n=0;n<18;n+=1){var a=!t&&1==(r>>n&1);o[Math.floor(n/3)][n%3+i-8-3]=a}for(n=0;n<18;n+=1){a=!t&&1==(r>>n&1);o[n%3+i-8-3][Math.floor(n/3)]=a}},d=function(t,r){for(var e=n<<3|r,a=B.getBCHTypeInfo(e),u=0;u<15;u+=1){var f=!t&&1==(a>>u&1);u<6?o[u][8]=f:u<8?o[u+1][8]=f:o[i-15+u][8]=f}for(u=0;u<15;u+=1){f=!t&&1==(a>>u&1);u<8?o[8][i-u-1]=f:u<9?o[8][15-u-1+1]=f:o[8][15-u-1]=f}o[i-8][8]=!t},w=function(t,r){for(var e=-1,n=i-1,a=7,u=0,f=B.getMaskFunction(r),c=i-1;c>0;c-=2)for(6==c&&(c-=1);;){for(var g=0;g<2;g+=1)if(null==o[n][c-g]){var l=!1;u<t.length&&(l=1==(t[u]>>>a&1)),f(n,c-g)&&(l=!l),o[n][c-g]=l,-1==(a-=1)&&(u+=1,a=7)}if((n+=e)<0||i<=n){n-=e,e=-e;break}}},p=function(t,r,e){for(var n=A.getRSBlocks(t,r),o=b(),i=0;i<e.length;i+=1){var a=e[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var u=0;for(i=0;i<n.length;i+=1)u+=n[i].dataCount;if(o.getLengthInBits()>8*u)throw"code length overflow. ("+o.getLengthInBits()+">"+8*u+")";for(o.getLengthInBits()+4<=8*u&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=8*u||(o.put(236,8),o.getLengthInBits()>=8*u));)o.put(17,8);return function(t,r){for(var e=0,n=0,o=0,i=new Array(r.length),a=new Array(r.length),u=0;u<r.length;u+=1){var f=r[u].dataCount,c=r[u].totalCount-f;n=Math.max(n,f),o=Math.max(o,c),i[u]=new Array(f);for(var g=0;g<i[u].length;g+=1)i[u][g]=255&t.getBuffer()[g+e];e+=f;var l=B.getErrorCorrectPolynomial(c),h=k(i[u],l.getLength()-1).mod(l);for(a[u]=new Array(l.getLength()-1),g=0;g<a[u].length;g+=1){var s=g+h.getLength()-a[u].length;a[u][g]=s>=0?h.getAt(s):0}}var v=0;for(g=0;g<r.length;g+=1)v+=r[g].totalCount;var d=new Array(v),w=0;for(g=0;g<n;g+=1)for(u=0;u<r.length;u+=1)g<i[u].length&&(d[w]=i[u][g],w+=1);for(g=0;g<o;g+=1)for(u=0;u<r.length;u+=1)g<a[u].length&&(d[w]=a[u][g],w+=1);return d}(o,n)};f.addData=function(t,r){var e=null;switch(r=r||"Byte"){case"Numeric":e=M(t);break;case"Alphanumeric":e=x(t);break;case"Byte":e=m(t);break;case"Kanji":e=L(t);break;default:throw"mode:"+r}u.push(e),a=null},f.isDark=function(t,r){if(t<0||i<=t||r<0||i<=r)throw t+","+r;return o[t][r]},f.getModuleCount=function(){return i},f.make=function(){if(e<1){for(var t=1;t<40;t++){for(var r=A.getRSBlocks(t,n),o=b(),i=0;i<u.length;i++){var a=u[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var g=0;for(i=0;i<r.length;i++)g+=r[i].dataCount;if(o.getLengthInBits()<=8*g)break}e=t}c(!1,function(){for(var t=0,r=0,e=0;e<8;e+=1){c(!0,e);var n=B.getLostPoint(f);(0==e||t>n)&&(t=n,r=e)}return r}())},f.createTableTag=function(t,r){t=t||2;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+(r=void 0===r?4*t:r)+"px;",e+='">',e+="<tbody>";for(var n=0;n<f.getModuleCount();n+=1){e+="<tr>";for(var o=0;o<f.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+t+"px;",e+=" height: "+t+"px;",e+=" background-color: ",e+=f.isDark(n,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>"},f.createSvgTag=function(t,r,e,n){var o={};"object"==typeof arguments[0]&&(t=(o=arguments[0]).cellSize,r=o.margin,e=o.alt,n=o.title),t=t||2,r=void 0===r?4*t:r,(e="string"==typeof e?{text:e}:e||{}).text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,(n="string"==typeof n?{text:n}:n||{}).text=n.text||null,n.id=n.text?n.id||"qrcode-title":null;var i,a,u,c,g=f.getModuleCount()*t+2*r,l="";for(c="l"+t+",0 0,"+t+" -"+t+",0 0,-"+t+"z ",l+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',l+=o.scalable?"":' width="'+g+'px" height="'+g+'px"',l+=' viewBox="0 0 '+g+" "+g+'" ',l+=' preserveAspectRatio="xMinYMin meet"',l+=n.text||e.text?' role="img" aria-labelledby="'+y([n.id,e.id].join(" ").trim())+'"':"",l+=">",l+=n.text?'<title id="'+y(n.id)+'">'+y(n.text)+"</title>":"",l+=e.text?'<description id="'+y(e.id)+'">'+y(e.text)+"</description>":"",l+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',l+='<path d="',a=0;a<f.getModuleCount();a+=1)for(u=a*t+r,i=0;i<f.getModuleCount();i+=1)f.isDark(a,i)&&(l+="M"+(i*t+r)+","+u+c);return l+='" stroke="transparent" fill="black"/>',l+="</svg>"},f.createDataURL=function(t,r){t=t||2,r=void 0===r?4*t:r;var e=f.getModuleCount()*t+2*r,n=r,o=e-r;return I(e,e,function(r,e){if(n<=r&&r<o&&n<=e&&e<o){var i=Math.floor((r-n)/t),a=Math.floor((e-n)/t);return f.isDark(a,i)?0:1}return 1})},f.createImgTag=function(t,r,e){t=t||2,r=void 0===r?4*t:r;var n=f.getModuleCount()*t+2*r,o="";return o+="<img",o+=' src="',o+=f.createDataURL(t,r),o+='"',o+=' width="',o+=n,o+='"',o+=' height="',o+=n,o+='"',e&&(o+=' alt="',o+=y(e),o+='"'),o+="/>"};var y=function(t){for(var r="",e=0;e<t.length;e+=1){var n=t.charAt(e);switch(n){case"<":r+="&lt;";break;case">":r+="&gt;";break;case"&":r+="&amp;";break;case'"':r+="&quot;";break;default:r+=n}}return r};return f.createASCII=function(t,r){if((t=t||1)<2)return function(t){t=void 0===t?2:t;var r,e,n,o,i,a=1*f.getModuleCount()+2*t,u=t,c=a-t,g={"██":"█","█ ":"▀"," █":"▄","  ":" "},l={"██":"▀","█ ":"▀"," █":" ","  ":" "},h="";for(r=0;r<a;r+=2){for(n=Math.floor((r-u)/1),o=Math.floor((r+1-u)/1),e=0;e<a;e+=1)i="█",u<=e&&e<c&&u<=r&&r<c&&f.isDark(n,Math.floor((e-u)/1))&&(i=" "),u<=e&&e<c&&u<=r+1&&r+1<c&&f.isDark(o,Math.floor((e-u)/1))?i+=" ":i+="█",h+=t<1&&r+1>=c?l[i]:g[i];h+="\n"}return a%2&&t>0?h.substring(0,h.length-a-1)+Array(a+1).join("▀"):h.substring(0,h.length-1)}(r);t-=1,r=void 0===r?2*t:r;var e,n,o,i,a=f.getModuleCount()*t+2*r,u=r,c=a-r,g=Array(t+1).join("██"),l=Array(t+1).join("  "),h="",s="";for(e=0;e<a;e+=1){for(o=Math.floor((e-u)/t),s="",n=0;n<a;n+=1)i=1,u<=n&&n<c&&u<=e&&e<c&&f.isDark(o,Math.floor((n-u)/t))&&(i=0),s+=i?g:l;for(o=0;o<t;o+=1)h+=s+"\n"}return h.substring(0,h.length-1)},f.renderTo2dContext=function(t,r){r=r||2;for(var e=f.getModuleCount(),n=0;n<e;n++)for(var o=0;o<e;o++)t.fillStyle=f.isDark(n,o)?"black":"white",t.fillRect(o*r,n*r,r,r)},f};t.stringToBytes=(t.stringToBytesFuncs={default:function(t){for(var r=[],e=0;e<t.length;e+=1){var n=t.charCodeAt(e);r.push(255&n)}return r}}).default,t.createStringToBytes=function(t,r){var e=function(){for(var e=S(t),n=function(){var t=e.read();if(-1==t)throw"eof";return t},o=0,i={};;){var a=e.read();if(-1==a)break;var u=n(),f=n()<<8|n();i[String.fromCharCode(a<<8|u)]=f,o+=1}if(o!=r)throw o+" != "+r;return i}(),n="?".charCodeAt(0);return function(t){for(var r=[],o=0;o<t.length;o+=1){var i=t.charCodeAt(o);if(i<128)r.push(i);else{var a=e[t.charAt(o)];"number"==typeof a?(255&a)==a?r.push(a):(r.push(a>>>8),r.push(255&a)):r.push(n)}}return r}};var r,e,n,o,i,a=1,u=2,f=4,c=8,g={L:1,M:0,Q:3,H:2},l=0,h=1,s=2,v=3,d=4,w=5,p=6,y=7,B=(r=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]],e=1335,n=7973,i=function(t){for(var r=0;0!=t;)r+=1,t>>>=1;return r},(o={}).getBCHTypeInfo=function(t){for(var r=t<<10;i(r)-i(e)>=0;)r^=e<<i(r)-i(e);return 21522^(t<<10|r)},o.getBCHTypeNumber=function(t){for(var r=t<<12;i(r)-i(n)>=0;)r^=n<<i(r)-i(n);return t<<12|r},o.getPatternPosition=function(t){return r[t-1]},o.getMaskFunction=function(t){switch(t){case l:return function(t,r){return(t+r)%2==0};case h:return function(t,r){return t%2==0};case s:return function(t,r){return r%3==0};case v:return function(t,r){return(t+r)%3==0};case d:return function(t,r){return(Math.floor(t/2)+Math.floor(r/3))%2==0};case w:return function(t,r){return t*r%2+t*r%3==0};case p:return function(t,r){return(t*r%2+t*r%3)%2==0};case y:return function(t,r){return(t*r%3+(t+r)%2)%2==0};default:throw"bad maskPattern:"+t}},o.getErrorCorrectPolynomial=function(t){for(var r=k([1],0),e=0;e<t;e+=1)r=r.multiply(k([1,C.gexp(e)],0));return r},o.getLengthInBits=function(t,r){if(1<=r&&r<10)switch(t){case a:return 10;case u:return 9;case f:case c:return 8;default:throw"mode:"+t}else if(r<27)switch(t){case a:return 12;case u:return 11;case f:return 16;case c:return 10;default:throw"mode:"+t}else{if(!(r<41))throw"type:"+r;switch(t){case a:return 14;case u:return 13;case f:return 16;case c:return 12;default:throw"mode:"+t}}},o.getLostPoint=function(t){for(var r=t.getModuleCount(),e=0,n=0;n<r;n+=1)for(var o=0;o<r;o+=1){for(var i=0,a=t.isDark(n,o),u=-1;u<=1;u+=1)if(!(n+u<0||r<=n+u))for(var f=-1;f<=1;f+=1)o+f<0||r<=o+f||0==u&&0==f||a==t.isDark(n+u,o+f)&&(i+=1);i>5&&(e+=3+i-5)}for(n=0;n<r-1;n+=1)for(o=0;o<r-1;o+=1){var c=0;t.isDark(n,o)&&(c+=1),t.isDark(n+1,o)&&(c+=1),t.isDark(n,o+1)&&(c+=1),t.isDark(n+1,o+1)&&(c+=1),0!=c&&4!=c||(e+=3)}for(n=0;n<r;n+=1)for(o=0;o<r-6;o+=1)t.isDark(n,o)&&!t.isDark(n,o+1)&&t.isDark(n,o+2)&&t.isDark(n,o+3)&&t.isDark(n,o+4)&&!t.isDark(n,o+5)&&t.isDark(n,o+6)&&(e+=40);for(o=0;o<r;o+=1)for(n=0;n<r-6;n+=1)t.isDark(n,o)&&!t.isDark(n+1,o)&&t.isDark(n+2,o)&&t.isDark(n+3,o)&&t.isDark(n+4,o)&&!t.isDark(n+5,o)&&t.isDark(n+6,o)&&(e+=40);var g=0;for(o=0;o<r;o+=1)for(n=0;n<r;n+=1)t.isDark(n,o)&&(g+=1);return e+=Math.abs(100*g/r/r-50)/5*10},o),C=function(){for(var t=new Array(256),r=new Array(256),e=0;e<8;e+=1)t[e]=1<<e;for(e=8;e<256;e+=1)t[e]=t[e-4]^t[e-5]^t[e-6]^t[e-8];for(e=0;e<255;e+=1)r[t[e]]=e;var n={glog:function(t){if(t<1)throw"glog("+t+")";return r[t]},gexp:function(r){for(;r<0;)r+=255;for(;r>=256;)r-=255;return t[r]}};return n}();function k(t,r){if(void 0===t.length)throw t.length+"/"+r;var e=function(){for(var e=0;e<t.length&&0==t[e];)e+=1;for(var n=new Array(t.length-e+r),o=0;o<t.length-e;o+=1)n[o]=t[o+e];return n}(),n={getAt:function(t){return e[t]},getLength:function(){return e.length},multiply:function(t){for(var r=new Array(n.getLength()+t.getLength()-1),e=0;e<n.getLength();e+=1)for(var o=0;o<t.getLength();o+=1)r[e+o]^=C.gexp(C.glog(n.getAt(e))+C.glog(t.getAt(o)));return k(r,0)},mod:function(t){if(n.getLength()-t.getLength()<0)return n;for(var r=C.glog(n.getAt(0))-C.glog(t.getAt(0)),e=new Array(n.getLength()),o=0;o<n.getLength();o+=1)e[o]=n.getAt(o);for(o=0;o<t.getLength();o+=1)e[o]^=C.gexp(C.glog(t.getAt(o))+r);return k(e,0).mod(t)}};return n}var A=function(){var t=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]],r=function(t,r){var e={};return e.totalCount=t,e.dataCount=r,e},e={};return e.getRSBlocks=function(e,n){var o=function(r,e){switch(e){case g.L:return t[4*(r-1)+0];case g.M:return t[4*(r-1)+1];case g.Q:return t[4*(r-1)+2];case g.H:return t[4*(r-1)+3];default:return}}(e,n);if(void 0===o)throw"bad rs block @ typeNumber:"+e+"/errorCorrectionLevel:"+n;for(var i=o.length/3,a=[],u=0;u<i;u+=1)for(var f=o[3*u+0],c=o[3*u+1],l=o[3*u+2],h=0;h<f;h+=1)a.push(r(c,l));return a},e}(),b=function(){var t=[],r=0,e={getBuffer:function(){return t},getAt:function(r){var e=Math.floor(r/8);return 1==(t[e]>>>7-r%8&1)},put:function(t,r){for(var n=0;n<r;n+=1)e.putBit(1==(t>>>r-n-1&1))},getLengthInBits:function(){return r},putBit:function(e){var n=Math.floor(r/8);t.length<=n&&t.push(0),e&&(t[n]|=128>>>r%8),r+=1}};return e},M=function(t){var r=a,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+2<r.length;)t.put(o(r.substring(n,n+3)),10),n+=3;n<r.length&&(r.length-n==1?t.put(o(r.substring(n,n+1)),4):r.length-n==2&&t.put(o(r.substring(n,n+2)),7))}},o=function(t){for(var r=0,e=0;e<t.length;e+=1)r=10*r+i(t.charAt(e));return r},i=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);throw"illegal char :"+t};return n},x=function(t){var r=u,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+1<r.length;)t.put(45*o(r.charAt(n))+o(r.charAt(n+1)),11),n+=2;n<r.length&&t.put(o(r.charAt(n)),6)}},o=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);if("A"<=t&&t<="Z")return t.charCodeAt(0)-"A".charCodeAt(0)+10;switch(t){case" ":return 36;case"$":return 37;case"%":return 38;case"*":return 39;case"+":return 40;case"-":return 41;case".":return 42;case"/":return 43;case":":return 44;default:throw"illegal char :"+t}};return n},m=function(r){var e=f,n=t.stringToBytes(r),o={getMode:function(){return e},getLength:function(t){return n.length},write:function(t){for(var r=0;r<n.length;r+=1)t.put(n[r],8)}};return o},L=function(r){var e=c,n=t.stringToBytesFuncs.SJIS;if(!n)throw"sjis not supported.";!function(){var t=n("友");if(2!=t.length||38726!=(t[0]<<8|t[1]))throw"sjis not supported."}();var o=n(r),i={getMode:function(){return e},getLength:function(t){return~~(o.length/2)},write:function(t){for(var r=o,e=0;e+1<r.length;){var n=(255&r[e])<<8|255&r[e+1];if(33088<=n&&n<=40956)n-=33088;else{if(!(57408<=n&&n<=60351))throw"illegal char at "+(e+1)+"/"+n;n-=49472}n=192*(n>>>8&255)+(255&n),t.put(n,13),e+=2}if(e<r.length)throw"illegal char at "+(e+1)}};return i},D=function(){var t=[],r={writeByte:function(r){t.push(255&r)},writeShort:function(t){r.writeByte(t),r.writeByte(t>>>8)},writeBytes:function(t,e,n){e=e||0,n=n||t.length;for(var o=0;o<n;o+=1)r.writeByte(t[o+e])},writeString:function(t){for(var e=0;e<t.length;e+=1)r.writeByte(t.charCodeAt(e))},toByteArray:function(){return t},toString:function(){var r="";r+="[";for(var e=0;e<t.length;e+=1)e>0&&(r+=","),r+=t[e];return r+="]"}};return r},S=function(t){var r=t,e=0,n=0,o=0,i={read:function(){for(;o<8;){if(e>=r.length){if(0==o)return-1;throw"unexpected end of file./"+o}var t=r.charAt(e);if(e+=1,"="==t)return o=0,-1;t.match(/^\s$/)||(n=n<<6|a(t.charCodeAt(0)),o+=6)}var i=n>>>o-8&255;return o-=8,i}},a=function(t){if(65<=t&&t<=90)return t-65;if(97<=t&&t<=122)return t-97+26;if(48<=t&&t<=57)return t-48+52;if(43==t)return 62;if(47==t)return 63;throw"c:"+t};return i},I=function(t,r,e){for(var n=function(t,r){var e=t,n=r,o=new Array(t*r),i={setPixel:function(t,r,n){o[r*e+t]=n},write:function(t){t.writeString("GIF87a"),t.writeShort(e),t.writeShort(n),t.writeByte(128),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(255),t.writeByte(255),t.writeByte(255),t.writeString(","),t.writeShort(0),t.writeShort(0),t.writeShort(e),t.writeShort(n),t.writeByte(0);var r=a(2);t.writeByte(2);for(var o=0;r.length-o>255;)t.writeByte(255),t.writeBytes(r,o,255),o+=255;t.writeByte(r.length-o),t.writeBytes(r,o,r.length-o),t.writeByte(0),t.writeString(";")}},a=function(t){for(var r=1<<t,e=1+(1<<t),n=t+1,i=u(),a=0;a<r;a+=1)i.add(String.fromCharCode(a));i.add(String.fromCharCode(r)),i.add(String.fromCharCode(e));var f,c,g,l=D(),h=(f=l,c=0,g=0,{write:function(t,r){if(t>>>r!=0)throw"length over";for(;c+r>=8;)f.writeByte(255&(t<<c|g)),r-=8-c,t>>>=8-c,g=0,c=0;g|=t<<c,c+=r},flush:function(){c>0&&f.writeByte(g)}});h.write(r,n);var s=0,v=String.fromCharCode(o[s]);for(s+=1;s<o.length;){var d=String.fromCharCode(o[s]);s+=1,i.contains(v+d)?v+=d:(h.write(i.indexOf(v),n),i.size()<4095&&(i.size()==1<<n&&(n+=1),i.add(v+d)),v=d)}return h.write(i.indexOf(v),n),h.write(e,n),h.flush(),l.toByteArray()},u=function(){var t={},r=0,e={add:function(n){if(e.contains(n))throw"dup key:"+n;t[n]=r,r+=1},size:function(){return r},indexOf:function(r){return t[r]},contains:function(r){return void 0!==t[r]}};return e};return i}(t,r),o=0;o<r;o+=1)for(var i=0;i<t;i+=1)n.setPixel(i,o,e(i,o));var a=D();n.write(a);for(var u=function(){var t=0,r=0,e=0,n="",o={},i=function(t){n+=String.fromCharCode(a(63&t))},a=function(t){if(t<0);else{if(t<26)return 65+t;if(t<52)return t-26+97;if(t<62)return t-52+48;if(62==t)return 43;if(63==t)return 47}throw"n:"+t};return o.writeByte=function(n){for(t=t<<8|255&n,r+=8,e+=1;r>=6;)i(t>>>r-6),r-=6},o.flush=function(){if(r>0&&(i(t<<6-r),t=0,r=0),e%3!=0)for(var o=3-e%3,a=0;a<o;a+=1)n+="="},o.toString=function(){return n},o}(),f=a.toByteArray(),c=0;c<f.length;c+=1)u.writeByte(f[c]);return u.flush(),"data:image/gif;base64,"+u};return t}();qrcode.stringToBytesFuncs["UTF-8"]=function(t){return function(t){for(var r=[],e=0;e<t.length;e++){var n=t.charCodeAt(e);n<128?r.push(n):n<2048?r.push(192|n>>6,128|63&n):n<55296||n>=57344?r.push(224|n>>12,128|n>>6&63,128|63&n):(e++,n=65536+((1023&n)<<10|1023&t.charCodeAt(e)),r.push(240|n>>18,128|n>>12&63,128|n>>6&63,128|63&n))}return r}(t)},function(t){"function"==typeof define&&define.amd?define([],t):"object"==typeof exports&&(module.exports=t())}(function(){return qrcode});
+</script>
+<script>
+(function(){
+'use strict';
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const ic=(n,s=18)=>'<svg class="ic" width="'+s+'" height="'+s+'" aria-hidden="true"><use href="#i-'+n+'"/></svg>';
+const pad=n=>String(n).padStart(2,'0');
+const fmtT=m=>{m=Math.floor(m)%1440;return pad(Math.floor(m/60))+':'+pad(m%60)};
+const fmtS=s=>{s=Math.max(0,Math.round(s));return s>=60?Math.floor(s/60)+' min'+(s%60?' '+s%60+' s':''):s+' s'};
+
+/* ---------------- architecture data ---------------- */
+const STATUS={confirmed:'Confirmed',design:'Design choice',verify:'Verify on arrival',router:'Needs the router',later:'Later'};
+const FLOWC={data:'var(--data)',power:'var(--power)',input:'var(--input)'};
+const MODS=[
+{id:'isp',g:'home',name:'Internet line',sub:'DSL or fibre',icon:'globe',flows:['data'],status:'confirmed',
+ role:'Your internet source. The screen never talks to it directly; it reads its state through the router.',
+ pts:['DSL today, maybe fibre later. The screen should show the line type the router reports, never a hard-coded one.','A line fault looks like "WAN down" at the router; the screen turns that into the worried face and a plain sentence.','Fibre switch is the one event that changes what the router reports, so it has its own step in the build plan.'],
+ verify:'Which fibre standard your provider delivers (it decides how the FRITZ!Box connects) and what the router then calls the WAN interface.',links:['fritz']},
+{id:'fritz',g:'home',name:'FRITZ!Box 5690 Pro',sub:'Wi-Fi 7 · DSL + fibre',icon:'router',flows:['data'],status:'router',
+ role:'The source of truth: WAN state, connected devices, Wi-Fi radios and the reboot command all come from here, and so do the details shown on the About router page.',
+ pts:['Not confirmed as bought yet, so real router calls wait; everything else can be built against a mock.','Memory is not a constraint for this project: the screen sends small, infrequent queries.','The board adds very little load, which is why polling slows down when the screen rests.'],
+ verify:'Hardware sub-revision on arrival (some units shipped with reduced memory); fine for this use, but worth knowing.',links:['isp','tr064']},
+{id:'tr064',g:'home',name:'TR-064 API',sub:'SOAP · :49000 / TLS :49443',icon:'terminal',flows:['data'],status:'router',
+ role:'AVM\'s local management interface: one HTTP request per question, XML answers, digest login.',
+ pts:['Switch on access for applications in the router\'s home-network settings, then create a dedicated FRITZ!Box user for the screen.','Services expected: DeviceInfo (model, firmware, hardware version, uptime), WANIPConnection (status, external IP), WANCommonInterfaceConfig (link rate, byte counters), Hosts (device list), WLANConfiguration (radios), DeviceConfig (reboot).','The About router page is fed by DeviceInfo and the WAN services. It shows only what the router actually returns, and hides a line the router does not report.','Plain HTTP on :49000 stays inside your LAN. TLS on :49443 uses a self-signed certificate, which costs the ESP32 more memory and time.'],
+ verify:'Exact service and action names, whether the byte-rate fields exist, and the Wi-Fi name, guest name and guest key read and reset actions, against the router\'s own tr64desc.xml. Prototype every call on a PC with fritzconnection first.',links:['fritz','net','pc']},
+{id:'touch',g:'sense',name:'Touch panel',sub:'FT6336 · I²C',icon:'hand',flows:['input'],status:'confirmed',
+ role:'Capacitive touch. Taps navigate, a long press confirms dangerous actions, and any touch wakes the screen.',
+ pts:['Gestures: tap, 1.5 s hold, swipe between pages.','The first tap on the screensaver or a dark screen only wakes it and never presses a button underneath.','Reboot and Reconnect use a hold-to-confirm bar so a brush of the hand cannot restart the router.'],
+ verify:'Chip and I²C address from the vendor pin table; other Waveshare tables show different chips for neighbouring models. Touch coordinates must follow the landscape rotation.',links:['ui','power']},
+{id:'imu',g:'sense',name:'Motion sensor',sub:'QMI8658 · I²C',icon:'motion',flows:['input','power'],status:'verify',
+ role:'Lets you wake the screen by knocking or nudging the wall, without touching it.',
+ pts:['Wake-on-motion threshold is set inside the chip, so the CPU can stay asleep until it fires.','Ignored in the night window so a slammed door does not light the room.','On a wall the orientation never changes, so auto-rotate stays off.'],
+ verify:'Whether the sensor\'s interrupt pin reaches the ESP32-S3. If not, it is read at a low rate instead.',links:['power']},
+{id:'rtc',g:'sense',name:'Clock',sub:'RTC + NTP',icon:'clock',flows:['input'],status:'verify',
+ role:'Keeps the time through Wi-Fi and power loss. It is what the clock screensaver and the night window read.',
+ pts:['NTP sync through the router at boot and once a day; the RTC holds time in between.','Time zone Europe/Berlin with daylight-saving rules in firmware.','Outage timestamps in the event log come from here.'],
+ verify:'Which RTC chip is fitted and whether it has a backup cell (the drawing shows an RTC backup connector).',links:['net','power','ui']},
+{id:'pmu',g:'sense',name:'Power chip',sub:'AXP2101',icon:'plug',flows:['power'],status:'confirmed',
+ role:'Regulates the board\'s supply from USB-C and can manage an optional Li-ion cell.',
+ pts:['Reports input voltage, temperature and battery level to the Power manager.','An optional small Li-ion cell would let the screen say "mains power is gone" during a cut, which no router-side check can tell you.','Can switch off rails to save power when the screen is off.'],
+ verify:'Which rail feeds the backlight, and whether brightness is a PWM pin on the ESP32-S3 or goes through the power chip or an I/O expander.',links:['usb','power','display']},
+{id:'net',g:'think',name:'Router client',sub:'Wi-Fi · TR-064 poller · NTP',icon:'wifi',flows:['data'],status:'design',
+ role:'Fetches the router\'s state on a schedule and checks reachability from the outside in.',
+ pts:['Poll plan follows the power state: status every 2 s awake, 5 s in the screensaver, 15 s when off. Device list every 10–30 s, Wi-Fi radios every minute, router details (model, firmware) once at boot and hourly.','Layered checks tell failures apart: ping the router (alive?), WAN status over TR-064 (line up?), ping 1.1.1.1 (internet reachable?), time a DNS lookup (resolver answering?).','Back-off with jitter while the router reboots, never a tight retry loop.','Live speed: read the router\'s byte counters each poll and turn the change into Mbit/s for the gauges.','The ESP32-S3 is 2.4 GHz only, so the router\'s 2.4 GHz network must be visible to it.'],
+ links:['tr064','state','rtc','power','nvs']},
+{id:'state',g:'think',name:'Shared state',sub:'Snapshot · 24 h history',icon:'layers',flows:['data'],status:'design',
+ role:'One snapshot of the router that every other part reads. Nothing else talks to the network.',
+ pts:['Snapshot: WAN state and IP, line type and rate, down/up rates, latency, device count, radio state, router model and firmware, time of last good poll.','24 h of one-minute samples in PSRAM for the sparklines, plus an event log of drops and reboots.','Parsing runs in the network task; the UI task takes a copy under a lock, so a slow SOAP reply never freezes the screen.'],
+ links:['net','mood','ui','tablet','nvs']},
+{id:'mood',g:'think',name:'Mood engine',sub:'Smileys · alert levels',icon:'smile',flows:['data'],status:'design',
+ role:'Turns the snapshot into one face and one alert level. The same face appears on every page and on the clock screensaver.',
+ pts:['Five faces: happy, meh, worried, down, rebooting. Each has its own colour so the state reads from across the room.','A face changes only after 3 matching samples, so flapping is damped.','Alert levels: info (silent), warning (wakes the screen), critical (wakes the screen and chimes outside the night window).','Recovery is announced: back online, with how long the outage lasted.'],
+ links:['state','ui','chime','power']},
+{id:'power',g:'think',name:'Power manager',sub:'Saver · off · wake',icon:'power',flows:['power','input'],status:'design',
+ role:'Owns brightness, CPU speed and sleep. The only part that decides when the screen is on and which screen it shows.',
+ pts:['States: Active, Clock screensaver, Off, plus a Night window with its own brightness. With the clock screensaver on, the screen never goes fully off; with it off, the screen goes dark after a longer idle time.','CPU drops from 240 to 80 MHz in the screensaver and Wi-Fi uses modem sleep; polling slows to match. The clock face redraws once a minute.','Wake sources: touch, knock, router alert, schedule. A critical alert keeps the screen at least in the screensaver until it clears.','Brightness goes through a gamma curve so 3 % looks like a soft glow, not nearly off.'],
+ verify:'Light sleep with Wi-Fi needs power-management settings in the ESP-IDF layer; confirm real current on a USB meter.',links:['mood','pmu','touch','imu','display','net','nvs']},
+{id:'nvs',g:'think',name:'Settings & secrets',sub:'NVS flash',icon:'database',flows:['data'],status:'design',
+ role:'Keeps brightness, timeouts, schedule and the Wi-Fi and router credentials across reboots.',
+ pts:['Router user and password live here, not in the source code. Use a dedicated FRITZ!Box user with only the rights the screen needs.','Reboot is a separate right: leave it off for a read-only screen.','First-time setup through a small web page the board serves, so credentials never touch the code.','NVS is not encrypted by default; flash encryption is an option if it matters.'],
+ links:['net','power','ui','state']},
+{id:'ui',g:'show',name:'Screen UI',sub:'LVGL 9 · landscape 480×320',icon:'monitor',flows:['data','input'],status:'design',
+ role:'A left rail with five pages (Home, Devices, Diagnose, Actions, Settings), a clock screensaver, and About pages for the router and for the screen itself.',
+ pts:['Landscape, 480×320. Palette: orange, plum and steel blue on a pale ground by day; dark plum at night and in the screensaver.','Gauge scale is Auto (taken from the router\'s reported line rate, so a faster line later needs no change) or Manual (pick the plan you pay for). Guest Wi-Fi shows its name, password and a scan-to-join QR code for visitors and can reset the password to disconnect everyone.','Home is two arc gauges: download in orange, upload in plum. They show live traffic against the line rate, from the router\'s counters. They are not a speed test: the ESP32-S3\'s 2.4 GHz Wi-Fi cannot fill a 100+ Mbit/s line, so a true test would have to run on another device.','Diagnose draws the chain screen → router → line → internet → DNS, so the break point is visible at a glance.','Settings → About router lists model, firmware, uptime, line, WAN address, DNS and Wi-Fi as reported by the router; About this screen lists the board, its address, signal and time source.','Draw buffers in PSRAM with partial refresh, which keeps CPU time and power low.'],
+ verify:'The panel is scanned as 320×480 by the controller and mounted landscape, so the driver must rotate it. Confirm rotation and touch mapping with the vendor demo first.',links:['state','mood','touch','display','nvs','rtc']},
+{id:'display',g:'show',name:'Display & backlight',sub:'ST7796 · 480×320 landscape',icon:'monitor',flows:['data','power'],status:'verify',
+ role:'The 3.5″ IPS panel: 73.44 × 48.96 mm visible, mounted landscape. The controller chip is the open question; the backlight is the biggest power consumer.',
+ pts:['Waveshare\'s page for this exact model lists ST7796 with FT6336 touch over SPI and I²C. Other Waveshare tables disagree.','Their drawing shows a landscape module, so the 320×480 controller scan is rotated in software.','IPS keeps colours readable when the screen hangs off-axis beside the router.','Dimming the backlight saves more than any CPU trick.'],
+ verify:'Identify the controller with the vendor demo before choosing the LVGL display driver.',links:['ui','power','pmu']},
+{id:'chime',g:'show',name:'Chime',sub:'Audio codec + speaker',icon:'volume',flows:['data'],status:'verify',
+ role:'Short tones for critical alerts only. Silent at night by default.',
+ pts:['Two sounds: a low two-note "down" and a rising "back online", generated in code, no audio files.','Master mute on the Settings page; volume is capped.','Plays only outside the night window, whatever the alert level.'],
+ verify:'Codec part and speaker path as listed in the board docs (the drawing shows a speaker connector); test I²S output.',links:['mood','power']},
+{id:'cam',g:'show',name:'Camera',sub:'OV5640 · parked',icon:'camera',flows:[],status:'later',
+ role:'Came with the case version. Not used in version 1.',
+ pts:['Leave it unplugged, or keep it for another project.','A camera in a living space is a family privacy question. Nothing in this design needs it.'],
+ links:[]},
+{id:'usb',g:'around',name:'USB-C supply',sub:'5 V wall adapter',icon:'plug',flows:['power'],status:'design',
+ role:'Powers and flashes the board.',
+ pts:['Any 5 V phone charger works. Budget about 1 W at full brightness (planning estimate; measure it).','Plug it into the same socket strip as the router, so a power cut reads as "both off" and not "router died".','Use a data-capable cable for flashing.'],
+ links:['pmu']},
+{id:'tablet',g:'around',name:'Tablet dashboard',sub:'Fully Kiosk · JSON',icon:'tablet',flows:['data'],status:'later',
+ role:'Your existing home dashboard could show the same router status without another poller.',
+ pts:['The board serves a small status.json on the LAN and the tablet page reads it every few seconds.','The alternative, the tablet asking the router itself, doubles the polling load on the FRITZ!Box.','Left open on purpose until the screen works.'],
+ links:['state']},
+{id:'pc',g:'around',name:'Dev tools on PC',sub:'Mock server · simulator',icon:'cpu',flows:['data'],status:'design',
+ role:'Build and test before the board and router arrive.',
+ pts:['LVGL\'s PC simulator draws the same 480×320 UI on your desktop.','A short mock server replays five situations: normal, slow, WAN down, router silent, rebooting.','fritzconnection (Python) tries every real TR-064 call once the FRITZ!Box exists.'],
+ links:['tr064','ui','net']}
+];
+const M={}; MODS.forEach(m=>M[m.id]=m);
+const primary=m=>m.flows[0]||null;
+
+let sel=null, flt='all';
+const mapEl=$('#map'), detail=$('#detail');
+function chip(m){
+  const p=primary(m);
+  return '<button class="chip" data-id="'+m.id+'" data-flows="'+m.flows.join(' ')+'" style="--fc:'+(p?FLOWC[p]:'var(--muted)')+'" aria-pressed="false">'+
+    '<span class="chip-h">'+ic(m.icon,18)+'<span>'+m.name+'</span></span><span class="chip-s">'+m.sub+'</span><span class="badge st-'+m.status+'">'+STATUS[m.status]+'</span></button>';
+}
+const grid=ids=>'<div class="grid">'+ids.map(i=>chip(M[i])).join('')+'</div>';
+const conn=t=>'<div class="conn">'+ic('arrow-down',16)+'<span>'+t+'</span></div>';
+function buildMap(){
+  const by=g=>MODS.filter(m=>m.g===g).map(m=>m.id);
+  mapEl.innerHTML=
+   '<section class="zone"><h2 class="zh"><span>Home network</span><small>outside the board</small></h2>'+grid(by('home'))+'</section>'+
+   conn('TR-064 requests over home Wi-Fi, polled by the board')+
+   '<section class="board"><h2 class="zh"><span>ESP32-S3 board</span><small>Waveshare ESP32-S3-Touch-LCD-3.5</small></h2>'+
+     '<div class="subh">Sense</div>'+grid(by('sense'))+
+     conn('readings and wake events')+
+     '<div class="subh">Think</div>'+grid(by('think'))+
+     conn('snapshot, mood, brightness')+
+     '<div class="subh">Show</div>'+grid(by('show'))+
+   '</section>'+
+   conn('power in, optional JSON out, development on the side')+
+   '<section class="zone"><h2 class="zh"><span>Around the board</span></h2>'+grid(by('around'))+'</section>';
+  $('#legend').innerHTML='<span class="lg">STATUS</span>'+Object.keys(STATUS).map(k=>'<span class="badge st-'+k+'">'+STATUS[k]+'</span>').join('');
+  const F=[['all','All flows',null],['data','Data','data'],['power','Power','power'],['input','Input','input']];
+  $('#filters').innerHTML=F.map(f=>'<button class="pill" data-f="'+f[0]+'" aria-pressed="'+(f[0]==='all')+'">'+(f[2]?'<span class="dot" style="--c:'+FLOWC[f[2]]+'"></span>':'')+f[1]+'</button>').join('');
+}
+function hl(){
+  const m=sel?M[sel]:null;
+  $$('.chip').forEach(c=>{
+    const id=c.dataset.id, fl=c.dataset.flows.split(' ').filter(Boolean);
+    c.setAttribute('aria-pressed',String(id===sel));
+    c.classList.toggle('linked',!!m&&m.links.includes(id));
+    c.classList.toggle('faint',!!m&&id!==sel&&!m.links.includes(id));
+    c.classList.toggle('off',flt!=='all'&&!fl.includes(flt));
+  });
+  $$('#filters .pill').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.f===flt)));
+}
+function showDetail(id){
+  sel=id; const m=M[id], p=primary(m);
+  detail.style.setProperty('--fc',p?FLOWC[p]:'var(--muted)');
+  detail.innerHTML=
+   '<div class="d-top"><div class="d-ic">'+ic(m.icon,22)+'</div><div><h3>'+m.name+'</h3><div class="d-sub">'+m.sub+'</div></div><button class="d-close" aria-label="Close details">'+ic('x',18)+'</button></div>'+
+   '<span class="badge st-'+m.status+'">'+STATUS[m.status]+'</span>'+
+   '<p>'+m.role+'</p><h4>How it works</h4><ul>'+m.pts.map(t=>'<li>'+t+'</li>').join('')+'</ul>'+
+   (m.verify?'<h4>To verify</h4><p class="verify">'+m.verify+'</p>':'')+
+   (m.links.length?'<h4>Talks to</h4><div class="rel">'+m.links.map(l=>'<button class="rel-b" data-go="'+l+'">'+ic(M[l].icon,14)+M[l].name+'</button>').join('')+'</div>':'');
+  detail.classList.add('open'); hl();
+}
+function clearDetail(){
+  sel=null; detail.classList.remove('open'); hl();
+  detail.innerHTML='<h3>Pick a block</h3><p class="hint">Details, links and open questions appear here.</p>';
+}
+mapEl.addEventListener('click',e=>{const c=e.target.closest('.chip'); if(c) showDetail(c.dataset.id)});
+detail.addEventListener('click',e=>{
+  if(e.target.closest('.d-close')){clearDetail();return}
+  const r=e.target.closest('[data-go]'); if(r) showDetail(r.dataset.go);
+});
+$('#filters').addEventListener('click',e=>{const b=e.target.closest('[data-f]'); if(b){flt=b.dataset.f; hl()}});
+
+/* ---------------- tabs ---------------- */
+let tab='architecture';
+function setTab(t,push){
+  if(!['architecture','screen-power','build-plan'].includes(t)) t='architecture';
+  tab=t;
+  $$('[role="tab"]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===t)));
+  $$('[role="tabpanel"]').forEach(p=>p.hidden=(p.id!=='p-'+t));
+  if(push){try{history.replaceState(null,'','#'+t)}catch(e){}}
+  if(t==='screen-power'){fit();update()}
+  window.scrollTo(0,0);
+}
+$('.tabs').addEventListener('click',e=>{const b=e.target.closest('[role="tab"]'); if(b) setTab(b.dataset.tab,true)});
+window.addEventListener('hashchange',()=>setTab(location.hash.slice(1),false));
+
+/* ---------------- simulator state ---------------- */
+const now=new Date();
+const DATE_T=now.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+const S={page:'home',sub:null,scn:'ok',line:'DSL',since:0,
+  brightness:80,dimLevel:15,dimAfter:30,offAfter:120,nightLevel:8,nightStart:1320,nightEnd:390,
+  autoDim:true,clockSaver:true,dark:false,nightOn:true,wakeMotion:true,wakeAlert:true,chime:true,smileys:true,guest:true,ssid:'HomeNet',gssid:'HomeNet-Guest',gpw:'Maple-Harbor-4821',gcount:2,speedAuto:true,plan:[100,40],devPage:0,
+  idle:0,clock:now.getHours()*60+now.getMinutes(),warp:5,touches:20};
+let pending=null, prevP='active', prevScn='ok', swallow=false, pollAcc=0, holdT=null, toastT=null;
+const BASE={DSL:[87,37],Fibre500:[500,250],Fibre:[940,470]};
+const PEAK={dn:0,up:0};
+const lineName=()=>S.line==='DSL'?'DSL':'Fibre';
+const CEIL={10:[0,1,2,5,10],20:[0,2,5,10,20],25:[0,2,5,10,25],40:[0,4,10,20,40],50:[0,5,10,25,50],100:[0,10,25,50,100],150:[0,15,50,100,150],200:[0,20,50,100,200],250:[0,25,50,100,250],300:[0,30,100,200,300],500:[0,50,100,250,500],1000:[0,100,250,500,1000],2000:[0,200,500,1000,2000],5000:[0,500,1000,2500,5000],10000:[0,1000,2500,5000,10000]};
+const CKEYS=Object.keys(CEIL).map(Number);
+function scaleBase(dir){const i=dir==='dn'?0:1; return S.speedAuto?Math.max(BASE[S.line][i],PEAK[dir]):S.plan[i]}
+function scaleTop(dir){const b=scaleBase(dir); for(let i=0;i<CKEYS.length;i++){if(CKEYS[i]>=b)return CKEYS[i]} return CKEYS[CKEYS.length-1]}
+function marksFor(dir){return CEIL[scaleTop(dir)]}
+const DN_OPT=[50,100,250,500,1000,2000], UP_OPT=[10,40,100,250,500,1000];
+const WA=['Maple','River','Cedar','Amber','Coral','Pine','Falcon','Otter'], WB=['Window','Garden','Harbor','Meadow','Lantern','Orchard'];
+function wifiQR(ssid,pw){
+  const esc=v=>v.replace(/([\\;,:"])/g,'\\$1');
+  const q=qrcode(0,'M'); q.addData('WIFI:T:WPA;S:'+esc(ssid)+';P:'+esc(pw)+';;'); q.make();
+  const n=q.getModuleCount(), m=2; let d='';
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++) if(q.isDark(r,c)) d+='M'+(c+m)+' '+(r+m)+'h1v1h-1z';
+  const t=n+2*m;
+  return '<svg viewBox="0 0 '+t+' '+t+'" role="img" aria-label="QR code to join '+ssid+'" shape-rendering="crispEdges"><rect width="'+t+'" height="'+t+'" fill="#fff"/><path d="'+d+'" fill="#000"/></svg>';
+}
+const genPw=()=>WA[Math.random()*WA.length|0]+'-'+WB[Math.random()*WB.length|0]+'-'+(1000+(Math.random()*9000|0));
+const TR={dn:12,up:4,tdn:12,tup:4};
+const FAC={ok:1,slow:.25,wanDown:0,routerDown:0,rebooting:0};
+const crit=()=>S.scn==='wanDown'||S.scn==='routerDown';
+function inNight(){
+  if(!S.nightOn) return false;
+  const c=S.clock; return S.nightStart>S.nightEnd ? (c>=S.nightStart||c<S.nightEnd) : (c>=S.nightStart&&c<S.nightEnd);
+}
+function cur(){
+  const night=inNight();
+  const dA=night?Math.min(S.dimAfter,15):S.dimAfter, oA=night?Math.min(S.offAfter,45):S.offAfter;
+  let p='active';
+  if(S.autoDim){ if(S.idle>=dA)p='saver'; if(!S.clockSaver&&S.idle>=oA)p='off'; }
+  if(crit()&&S.wakeAlert&&p==='off') p='saver';
+  const b=p==='off'?0:p==='saver'?(night?Math.max(1,Math.round(S.nightLevel/3)):S.dimLevel):(night?S.nightLevel:S.brightness);
+  const poll=p==='active'?2:p==='saver'?5:15;
+  return {p,night,b,dA,oA,poll,cpu:p==='active'?240:80,
+    wifi:p==='active'?'Modem sleep (light)':p==='saver'?'Modem sleep (max)':'Light sleep + max modem sleep'};
+}
+const CORE={active:.50,saver:.32,off:.22}, BLMAX=.45;
+const watts=(p,b)=>CORE[p]+BLMAX*(b/100);
+function resetTraffic(){const c=BASE[S.line];PEAK.dn=0;PEAK.up=0;TR.dn=TR.tdn=c[0]*.14;TR.up=TR.tup=c[1]*.1}
+function traffic(burst){
+  ['dn','up'].forEach(function(d,i){
+    const max=BASE[S.line][i]*FAC[S.scn];
+    if(max===0){TR[d]=0;TR['t'+d]=0;return}
+    if(burst&&d==='dn') TR.tdn=max*(.75+Math.random()*.2);
+    else if(Math.random()<.22||TR['t'+d]<max*.02) TR['t'+d]=max*(.03+Math.random()*(Math.random()<.25?.8:.3));
+    TR[d]+=(TR['t'+d]-TR[d])*.6; if(TR[d]>max) TR[d]=max; if(TR[d]>PEAK[d]) PEAK[d]=TR[d];
+  });
+}
+/* gauge geometry: 270 degree dial, start lower-left, clockwise over the top */
+const GA0=135, GSW=270, GR=68, GCX=100, GCY=96;
+const gpt=(a,r)=>{const t=a*Math.PI/180;return [GCX+r*Math.cos(t),GCY+r*Math.sin(t)]};
+const GARC=(function(){const s=gpt(GA0,GR),e=gpt(GA0+GSW,GR);return 'M'+s[0].toFixed(2)+' '+s[1].toFixed(2)+' A'+GR+' '+GR+' 0 1 1 '+e[0].toFixed(2)+' '+e[1].toFixed(2)})();
+function gfrac(v,mk){
+  const n=mk.length; if(v<=0) return 0; if(v>=mk[n-1]) return 1;
+  for(let i=0;i<n-1;i++){ if(v<mk[i+1]) return (i+(v-mk[i])/(mk[i+1]-mk[i]))/(n-1) }
+  return 1;
+}
+const fmtRate=v=>v<0.05?'0':v<10?v.toFixed(1):String(Math.round(v));
+const rateOff=()=>S.scn==='routerDown'||S.scn==='rebooting';
+
+/* faces */
+function face(m,px){
+  const sw='stroke="currentColor" stroke-width="5" stroke-linecap="round" fill="none"';
+  const eyes='<circle cx="43" cy="50" r="5.5" fill="currentColor"/><circle cx="77" cy="50" r="5.5" fill="currentColor"/>';
+  let inner='';
+  if(m==='happy') inner='<g class="eyes">'+eyes+'</g><path d="M38 70q22 24 44 0" '+sw+'/><circle cx="29" cy="66" r="5" fill="currentColor" fill-opacity=".25"/><circle cx="91" cy="66" r="5" fill="currentColor" fill-opacity=".25"/>';
+  if(m==='meh') inner='<g class="eyes">'+eyes+'</g><path d="M42 80h36" '+sw+'/>';
+  if(m==='worried') inner='<g class="eyes">'+eyes+'</g><path d="M33 38l17 6M87 38l-17 6" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"/><path d="M42 86q18-15 36 0" '+sw+'/><path d="M98 32q7 10 0 15q-7-5 0-15z" fill="#6CAAFF"/>';
+  if(m==='down') inner='<path d="M36 42l14 14M50 42L36 56M70 42l14 14M84 42L70 56" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" fill="none"/><path d="M42 88q18-17 36 0" '+sw+'/>';
+  if(m==='rebooting') inner='<g class="spin"><circle cx="43" cy="50" r="8" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="28 22" stroke-linecap="round"/></g><g class="spin"><circle cx="77" cy="50" r="8" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="28 22" stroke-linecap="round"/></g><circle cx="60" cy="82" r="6" fill="none" stroke="currentColor" stroke-width="4.5"/>';
+  return '<svg viewBox="0 0 120 120" width="'+px+'" height="'+px+'" aria-hidden="true"><circle cx="60" cy="60" r="50" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="3.5"/>'+inner+'</svg>';
+}
+const GLYPH={happy:'check',meh:'pulse',worried:'alert',down:'x',rebooting:'refresh'};
+const moodOf=()=>({ok:'happy',slow:'meh',wanDown:'worried',routerDown:'down',rebooting:'rebooting'}[S.scn]);
+const MOODT={happy:'All good',meh:'A bit slow',worried:'No internet',down:'Router not answering',rebooting:'Rebooting…'};
+const clockMS=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+pad(s%60)};
+function subText(m){
+  if(m==='happy') return lineName()+' online · up '+(S.line==='DSL'?'4d 03h':'12d 06h');
+  if(m==='meh') return 'Latency 140 ms · speed at 25 % of normal';
+  if(m==='worried') return 'Router is fine, the line is not · '+clockMS(S.since);
+  if(m==='down') return 'Last seen '+clockMS(S.since)+' ago';
+  return pending?'Back in about 0:'+pad(Math.max(0,Math.ceil(pending.left))):'';
+}
+function saverText(m){
+  if(m==='happy') return 'Connected · '+(S.line==='DSL'?'11':'4')+' ms';
+  if(m==='meh') return 'Slow · 140 ms';
+  if(m==='worried') return 'No internet · '+clockMS(S.since);
+  if(m==='down') return 'Router silent · '+clockMS(S.since);
+  return 'Rebooting…';
+}
+
+/* device pages */
+const DEVS=[['Laptop','LAN','monitor',3],['Phone','Wi-Fi 5 GHz','tablet',3],['Phone 2','Wi-Fi 5 GHz','tablet',2],['Dashboard tablet','Wi-Fi 5 GHz','tablet',3],['Kids’ tablet','Wi-Fi 5 GHz','tablet',2],['Living-room TV','Wi-Fi 5 GHz','monitor',2],['Access point','LAN','wifi',3],['Repeater','LAN','wifi',3],['NAS','LAN','database',3],['Printer','Wi-Fi 2.4 GHz','monitor',2],['Washing machine','Wi-Fi 2.4 GHz','refresh',1],['Doorbell','Wi-Fi 2.4 GHz','bell',2],['Thermostat','Wi-Fi 2.4 GHz','pulse',2],['Smart plug','Wi-Fi 2.4 GHz','plug',1],['Guest phone','Guest Wi-Fi','tablet',0,1],['Old laptop','LAN','monitor',0,1]];
+const DPAGE=14;
+const CHAIN=[['This screen','monitor'],['Router','router'],['Line','pulse'],['Internet','globe'],['DNS','database']];
+const CHK={
+ ok:[['ok','Wi-Fi OK'],['ok','1 ms'],['ok',null],['ok','11 ms'],['ok','18 ms']],
+ slow:[['ok','Wi-Fi OK'],['ok','1 ms'],['ok',null],['wn','140 ms'],['wn','210 ms']],
+ wanDown:[['ok','Wi-Fi OK'],['ok','1 ms'],['bd','no address'],['bd','timeout'],['bd','no answer']],
+ routerDown:[['ok','Wi-Fi OK'],['bd','no answer'],['na','unknown'],['na','unknown'],['na','unknown']],
+ rebooting:[['ok','Wi-Fi OK'],['bd','restarting'],['na','waiting'],['na','waiting'],['na','waiting']]};
+const VERD={ok:'Everything checks out.',slow:'The line is up but the path is congested. Check again in a few minutes.',wanDown:'The break is between the router and your provider. Try Reconnect; if it stays down, call your provider.',routerDown:'The router is not answering. Check its power and the Wi-Fi link to this screen.',rebooting:'Wait for the router to finish restarting.'};
+const RI={ok:'check',wn:'alert',bd:'x',na:'clock'};
+const NODE={ok:['var(--d-pur)','var(--d-onpur)','var(--d-acc)'],wn:['var(--d-warn)','#3C1E3B','var(--d-warn)'],bd:['var(--d-bad)','#fff','var(--d-bad)'],na:['var(--d-track)','var(--d-mut)','var(--d-track)']};
+const PAGES=[['home','Home','home'],['devices','Devices','monitor'],['diagnose','Diagnose','pulse'],['actions','Actions','gearcycle'],['settings','Settings','sliders']];
+const TOG_L=[['smileys','Smileys','smile'],['dark','Dark theme','moon'],['clockSaver','Clock saver','clock']];
+const TOG_R=[['autoDim','Auto-dim','sun'],['nightOn','Night window','moon'],['wakeMotion','Wake on knock','motion'],['wakeAlert','Wake on alert','bell'],['chime','Chime','volume']];
+const TITLE={home:'Home',devices:'Devices',diagnose:'Diagnose',actions:'Actions',settings:'Settings'};
+
+function gaugeSVG(dir){
+  const mk=marksFor(dir), n=mk.length, f=gfrac(TR[dir],mk), cls=dir, off=rateOff();
+  const lab=mk.map(function(v,i){const p=gpt(GA0+GSW*i/(n-1),GR+19);return '<text x="'+p[0].toFixed(1)+'" y="'+(p[1]+3.5).toFixed(1)+'" text-anchor="middle" class="gl">'+v+'</text>'}).join('');
+  return '<svg viewBox="0 0 200 192" role="img" aria-label="'+(dir==='dn'?'Download':'Upload')+' rate">'+
+   '<path class="gt" d="'+GARC+'"/>'+
+   '<path class="gv '+cls+'" id="gv-'+dir+'" d="'+GARC+'" pathLength="100" stroke-dasharray="'+(f*100).toFixed(1)+' 100" style="opacity:'+(f>0.003?1:0)+'"/>'+lab+
+   '<g class="gk" id="gk-'+dir+'" style="transform-origin:'+GCX+'px '+GCY+'px;transform:rotate('+(GA0+GSW*f).toFixed(1)+'deg)"><circle class="kn '+cls+'" cx="'+(GCX+GR)+'" cy="'+GCY+'" r="7.5"/></g>'+
+   '<text class="gnum" id="gn-'+dir+'" x="100" y="106" text-anchor="middle">'+(off?'—':fmtRate(TR[dir]))+'</text>'+
+   '<text class="gun" x="100" y="124" text-anchor="middle">Mbit/s</text>'+
+   '<text class="gcap" x="100" y="187" text-anchor="middle">'+(dir==='dn'?'DOWNLOAD':'UPLOAD')+' <tspan>'+(S.speedAuto?'auto ':'plan ')+scaleTop(dir)+'</tspan></text></svg>';
+}
+function setGauge(dir){
+  const mk=marksFor(dir), f=gfrac(TR[dir],mk), v=$('#gv-'+dir), k=$('#gk-'+dir), n=$('#gn-'+dir);
+  if(!v) return;
+  v.setAttribute('stroke-dasharray',(f*100).toFixed(1)+' 100'); v.style.opacity=f>0.003?1:0;
+  k.style.transform='rotate('+(GA0+GSW*f).toFixed(1)+'deg)';
+  n.textContent=rateOff()?'—':fmtRate(TR[dir]);
+}
+function mainFace(m,px){
+  return S.smileys?'<div class="fb">'+face(m,px)+'</div>':'<div class="fb"><div class="glyph" style="width:'+px*.92+'px;height:'+px*.92+'px">'+ic(GLYPH[m],px*.5)+'</div></div>';
+}
+function aboutRows(kind){
+  const stale=(S.scn==='routerDown'||S.scn==='rebooting');
+  if(kind==='router'){
+    const dsl=S.line==='DSL';
+    return [['Model','FRITZ!Box 5690 Pro'],['Firmware','FRITZ!OS 8.xx'],['Uptime',stale?'—':(dsl?'4d 03h 12m':'12d 06h 40m')],['Hardware','sub-revision as reported'],
+      ['Line',lineName()+' · '+BASE[S.line].join('/')+' Mbit/s '+(dsl?'sync':'link')],['WAN address',S.scn==='wanDown'?'none':'203.0.113.42'],['Router address','192.168.178.1'],['DNS','NextDNS · DNS over TLS'],
+      ['Wi-Fi',S.ssid+(S.guest?' + guest':'')],['Gauge scale',S.speedAuto?'auto · '+scaleTop('dn')+'/'+scaleTop('up'):'plan · '+S.plan.join('/')],['Last polled',stale?'last known':'2 s ago']];
+  }
+  return [['Board','Waveshare ESP32-S3-Touch-LCD-3.5'],['Firmware','v0.1 · planned'],['Address','192.168.178.57'],['Wi-Fi signal','−52 dBm'],
+    ['Time source','NTP · synced 03:12'],['Power','USB-C · 5 V'],['Uptime','2d 11h'],['Backlight',S.brightness+' %'],['Screensaver',S.clockSaver?'clock, then stays on':'screen off after idle'],['Polling',cur().poll+' s now']];
+}
+function renderScreen(){
+  const c=cur(), m=moodOf(), el=$('#screen');
+  el.className='screen '+((S.dark||c.night||c.p!=='active')?'dark':'light');
+  let body='';
+  if(c.p!=='active'){
+    body='<div class="saver mc-'+m+'"><div class="sv-face">'+mainFace(m,164)+'</div><div class="sv-info"><div class="sv-clk" id="d-clk2">'+fmtT(S.clock)+'</div><div class="sv-date">'+DATE_T+'</div><div class="sv-st"><i></i><span id="d-sub">'+saverText(m)+'</span></div></div><div class="sv-tap">touch to wake'+(c.night?' · night':'')+'</div></div>';
+  } else {
+    let pg='', title=TITLE[S.page];
+    const down=(S.scn==='routerDown'||S.scn==='rebooting');
+    if(S.page==='home'){
+      const lat=S.scn==='ok'?(S.line==='DSL'?'11 ms':'4 ms'):S.scn==='slow'?'140 ms':'—';
+      pg='<div class="hm"><div class="gauges"><div class="card2 gc">'+gaugeSVG('dn')+'</div><div class="card2 gc">'+gaugeSVG('up')+'</div></div>'+
+        '<div class="card2 strip mc-'+m+'">'+mainFace(m,46)+'<div><div class="mood">'+MOODT[m]+'</div><div class="msub" id="d-sub">'+subText(m)+'</div></div>'+
+        '<div class="chips"><div><b>'+(down?'—':14)+'</b><span>Devices</span></div><div><b>'+lat+'</b><span>Latency</span></div><div><b>'+(down?'—':(S.guest?'4/4':'3/3'))+'</b><span>Radios</span></div></div></div></div>';
+    }
+    if(S.page==='devices'){
+      const on=DEVS.filter(d=>!d[4]), away=DEVS.filter(d=>d[4]), all=on.concat(away), np=Math.ceil(all.length/DPAGE);
+      if(S.devPage>=np) S.devPage=0;
+      const vis=all.slice(S.devPage*DPAGE,(S.devPage+1)*DPAGE);
+      pg='<div class="sub2"><b>'+(down?'Stale list':on.length+' online · '+away.length+' away')+'</b>'+(np>1?'<button class="pager" data-devpage>'+(S.devPage+1)+' / '+np+ic('chev-r',13)+'</button>':'<span>example data</span>')+'</div><div class="dgrid '+(down?'stale':'')+'">'+
+        vis.map(d=>'<div class="card2 dv'+(d[4]?' away':'')+'"><div class="di">'+ic(d[2],15)+'</div><div class="dn"><b>'+d[0]+'</b><span>'+(d[4]?'away':d[1])+'</span></div>'+(d[4]?'':'<div class="sig">'+[1,2,3].map(i=>'<i class="'+(i<=d[3]?'on':'')+'"></i>').join('')+'</div>')+'</div>').join('')+'</div>';
+    }
+    if(S.page==='diagnose'){
+      const k=S.scn, arr=CHK[k];
+      pg='<div class="dg"><div class="verdict mc-'+m+'">'+VERD[k]+'</div><div class="chain">'+
+        CHAIN.map(function(n,i){const st=arr[i][0], txt=arr[i][1]||BASE[S.line].join('/'), V=NODE[st];
+          return '<div class="nd" style="--nb:'+V[0]+';--nf:'+V[1]+';--bc:'+V[2]+';--cl:'+(st==='ok'?'var(--d-acc)':'var(--d-track)')+'"><div class="c">'+ic(n[1],22)+(st==='na'?'':'<span class="bd">'+ic(RI[st],12)+'</span>')+'</div><b>'+n[0]+'</b><span>'+txt+'</span></div>'}).join('')+
+        '</div><div class="dgf"><span>checked just now · example</span><button class="pbtn" data-act="rerun">'+ic('refresh',15)+'Run again</button></div></div>';
+    }
+    if(S.page==='actions'&&!S.sub){
+      pg='<div class="acts">'+
+        '<button class="card2 ab pri" data-act="reconnect">'+ic('refresh',34)+'<span>Reconnect<small>re-dial the line</small></span></button>'+
+        '<button class="card2 ab sec" data-hold="reboot">'+ic('power',34)+'<span>Reboot router<small>hold 1.5 s</small></span><i class="fill"></i></button>'+
+        '<button class="card2 ab" data-sub="guest">'+ic('wifi',34)+'<span>Guest Wi-Fi<small>'+(S.guest?'on · '+S.gcount+' connected':'off')+'</small></span></button>'+
+        '<button class="card2 ab" data-act="screenoff">'+ic('moon',34)+'<span>Screensaver<small>show now</small></span></button></div>'+
+        '<div class="foot">Last reboot 12 days ago · example</div>';
+    }
+    if(S.page==='actions'&&S.sub==='guest'){
+      title='Guest Wi-Fi';
+      if(S.guest){
+        pg='<div class="gp"><div class="card2 gcard"><div class="gtx"><div class="gk2"><span>Network name</span><b>'+S.gssid+'</b></div><div class="gk2"><span>Password</span><b class="pw">'+S.gpw+'</b></div></div><div class="qr">'+wifiQR(S.gssid,S.gpw)+'<small>Scan to join</small></div></div>'+
+          '<div class="gbar"><span class="gn">'+(S.gcount===0?'No guests connected':S.gcount+(S.gcount===1?' guest':' guests')+' connected')+'</span>'+
+          '<button class="card2 sbtn" data-act="guest">Turn off</button>'+
+          '<button class="ab sec rbtn" data-hold="guestpw">'+ic('refresh',16)+'<span>New password<small>hold 1.5 s</small></span><i class="fill"></i></button></div>'+
+          '<div class="foot">New password disconnects all guests · example</div></div>';
+      } else {
+        pg='<div class="gp"><div class="card2 gcard off">'+ic('wifi',40)+'<b>Guest Wi-Fi is off</b><span>'+S.gssid+'</span><button class="pbtn" data-act="guest">Turn on</button></div></div>';
+      }
+    }
+    if(S.page==='settings'&&!S.sub){
+      const row=t=>'<button class="srow" data-tog="'+t[0]+'" role="switch" aria-checked="'+S[t[0]]+'">'+ic(t[2],18)+'<span class="n">'+t[1]+'</span><span class="sw '+(S[t[0]]?'on':'')+'"></span></button>';
+      pg='<div class="setg"><div><h3>Display</h3><div class="brow"><div class="t">'+ic('sun',18)+'<span>Brightness</span><b id="d-bv">'+S.brightness+' %</b></div><input type="range" min="5" max="100" step="5" value="'+S.brightness+'" data-range="brightness" aria-label="Brightness"></div>'+TOG_L.map(row).join('')+'</div>'+
+        '<div><h3>Power and wake</h3>'+TOG_R.map(row).join('')+'</div></div>'+
+        '<div class="setf"><button class="card2 lnk" data-sub="speed">'+ic('gauge',20)+'<span>Speed</span>'+ic('chev-r',16)+'</button><button class="card2 lnk" data-sub="router">'+ic('router',20)+'<span>Router</span>'+ic('chev-r',16)+'</button><button class="card2 lnk" data-sub="screen">'+ic('info',20)+'<span>Screen</span>'+ic('chev-r',16)+'</button></div>';
+    }
+    if(S.page==='settings'&&S.sub==='speed'){
+      title='Line speed';
+      const chips=(arr,i)=>arr.map(v=>'<button class="chip'+(S.plan[i]===v?' on':'')+'" data-plan="'+i+':'+v+'">'+v+'</button>').join('');
+      pg='<div class="spd"><div class="seg2"><button class="'+(S.speedAuto?'on':'')+'" data-auto="1">Auto</button><button class="'+(S.speedAuto?'':'on')+'" data-auto="0">Manual</button></div>'+
+        (S.speedAuto?
+          '<div class="card2 spi"><b>Scale follows the router</b><p>The gauges size themselves to the line rate the router reports ('+BASE[S.line][0]+' down, '+BASE[S.line][1]+' up) and grow if traffic ever goes beyond it. Upgrade your line and they follow.</p><div class="now"><span>Down scale <b>'+scaleTop('dn')+'</b></span><span>Up scale <b>'+scaleTop('up')+'</b></span><span>Mbit/s</span></div></div>':
+          '<div class="card2 spi"><div class="cl">Download plan, Mbit/s</div><div class="chs">'+chips(DN_OPT,0)+'</div><div class="cl">Upload plan, Mbit/s</div><div class="chs">'+chips(UP_OPT,1)+'</div></div>')+'</div>';
+    }
+    if(S.page==='settings'&&(S.sub==='router'||S.sub==='screen')){
+      title=S.sub==='router'?'About router':'About screen';
+      const rows=aboutRows(S.sub);
+      pg='<div class="kvg '+(S.sub==='router'&&down?'stale':'')+'">'+rows.map(r=>'<div class="card2 kv"><span class="k">'+r[0]+'</span><span class="v">'+r[1]+'</span></div>').join('')+'</div>'+
+        '<div class="foot">'+(S.sub==='router'?'From the router over TR-064 · example data':'This screen · example data')+'</div>';
+    }
+    const topL=(S.sub?'<button class="bk" data-back aria-label="Back">'+ic('chev-l',16)+'</button>':'')+title;
+    body='<nav class="rail" aria-label="Pages">'+PAGES.map(p=>'<button data-page="'+p[0]+'"'+(S.page===p[0]?' aria-current="page"':'')+'>'+ic(p[2],22)+'<span>'+p[1]+'</span></button>').join('')+'</nav>'+
+      '<div class="main"><div class="top2"><h2>'+topL+'</h2>'+(S.page==='home'?'<span class="ssids"><span class="ss">'+ic('wifi',13)+S.ssid+'</span><span class="ss g'+(S.guest?'':' off')+'">'+ic('wifi',13)+(S.guest?S.gssid:'Guest off')+'</span></span>':'')+'<span class="r"><span id="d-clk">'+fmtT(S.clock)+'</span>'+(c.night?ic('moon',14):'')+'<span class="pd" id="d-pd"></span>'+ic('wifi',15)+'</span></div><div class="body">'+pg+'</div></div>';
+  }
+  el.innerHTML=body+'<div class="toast" id="d-toast" role="status"></div><div class="veil" id="veil"></div>';
+  applyVeil(c);
+}
+function applyVeil(c){
+  const v=$('#veil'); if(!v) return;
+  const per=c.b<=0?0:Math.pow(c.b/100,.5);
+  v.style.opacity=String(+(1-per).toFixed(3));
+}
+function toast(t){
+  const el=$('#d-toast'); if(!el) return; el.textContent=t; el.classList.add('show');
+  clearTimeout(toastT); toastT=setTimeout(()=>{const e=$('#d-toast'); if(e) e.classList.remove('show')},2200);
+}
+function say(t){const e=$('#wakeMsg'); if(e) e.textContent=t}
+
+let actx=null;
+function chime(kind){
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    const t=actx.currentTime, seq=kind==='down'?[[392,0],[294,.22]]:[[523,0],[784,.18]];
+    seq.forEach(function(n){const o=actx.createOscillator(),g=actx.createGain();o.type='sine';o.frequency.value=n[0];
+      g.gain.setValueAtTime(.0001,t+n[1]);g.gain.exponentialRampToValueAtTime(.12,t+n[1]+.02);g.gain.exponentialRampToValueAtTime(.0001,t+n[1]+.4);
+      o.connect(g);g.connect(actx.destination);o.start(t+n[1]);o.stop(t+n[1]+.45)});
+  }catch(e){}
+}
+
+function wake(){S.idle=0}
+function setScn(k,fromUser){
+  const wasCrit=crit(); S.scn=k; S.since=0; pending=null;
+  ['dn','up'].forEach(function(d,i){const mx=BASE[S.line][i]*FAC[k]; if(TR[d]>mx)TR[d]=mx; if(TR['t'+d]>mx)TR['t'+d]=mx});
+  const night=inNight();
+  if(crit()&&!wasCrit&&S.wakeAlert){wake(); say('Alert woke the screen'+(S.chime&&!night?' and played the "down" chime.':night?'; chime muted in the night window.':'.')); if(S.chime&&!night&&fromUser)chime('down')}
+  else if(crit()&&!S.wakeAlert){say('Wake on alert is off: the screen stays as it was.')}
+  if(!crit()&&wasCrit&&S.wakeAlert){wake(); say('Back online: screen woke to say so.'); if(S.chime&&!night&&fromUser)chime('up')}
+  $$('#seg-scn [data-scn]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scn===k)));
+  render();
+}
+function finishPending(){
+  const p=pending; pending=null;
+  if(p.kind==='reboot'){ setScn('ok',false); wake(); render(); toast('Router back after 0:08'); if(S.chime&&!inNight())chime('up') }
+  else { setScn('ok',false); render(); toast('Line reconnected') }
+}
+function doReboot(){setScn('rebooting',false); pending={kind:'reboot',left:8}; render(); toast('Reboot sent'); say('Reboot sent. The face spins for about 8 simulated seconds.')}
+function resetGuestPw(){S.gpw=genPw(); S.gcount=0; renderScreen(); toast('New guest password set · guests disconnected'); say('Guest password changed. Every guest device is disconnected until it uses the new one.')}
+function render(){ if(tab==='screen-power'){renderScreen(); readout()} }
+
+$('#screen').addEventListener('pointerdown',e=>{
+  const c=cur();
+  if(c.p!=='active'){ wake(); swallow=true; setTimeout(()=>{swallow=false},450); update(); return }
+  wake();
+  const h=e.target.closest('[data-hold]');
+  if(h){ h.classList.add('holding'); clearTimeout(holdT); holdT=setTimeout(()=>{holdT=null; h.classList.remove('holding'); if(h.dataset.hold==='guestpw')resetGuestPw(); else doReboot()},1500) }
+},true);
+['pointerup','pointerleave','pointercancel'].forEach(ev=>$('#screen').addEventListener(ev,e=>{
+  const h=e.target.closest&&e.target.closest('[data-hold]'); if(h){clearTimeout(holdT); holdT=null; h.classList.remove('holding')}
+},true));
+$('#screen').addEventListener('click',e=>{
+  if(swallow){swallow=false;return}
+  const pg=e.target.closest('[data-page]'); if(pg){S.page=pg.dataset.page; S.sub=null; renderScreen(); return}
+  if(e.target.closest('[data-back]')){S.sub=null; renderScreen(); return}
+  const dp=e.target.closest('[data-devpage]'); if(dp){S.devPage++; renderScreen(); return}
+  const au=e.target.closest('[data-auto]'); if(au){S.speedAuto=au.dataset.auto==='1'; renderScreen(); return}
+  const pl=e.target.closest('[data-plan]'); if(pl){const q=pl.dataset.plan.split(':'); S.plan[+q[0]]=+q[1]; renderScreen(); return}
+  const sb=e.target.closest('[data-sub]'); if(sb){S.sub=sb.dataset.sub; renderScreen(); return}
+  const tg=e.target.closest('[data-tog]'); if(tg){const k=tg.dataset.tog; S[k]=!S[k]; update(); renderScreen(); energy(); return}
+  const a=e.target.closest('[data-act]'); if(!a) return;
+  const k=a.dataset.act;
+  if(k==='guest'){S.guest=!S.guest; if(!S.guest)S.gcount=0; renderScreen(); toast('Guest Wi-Fi '+(S.guest?'on':'off'))}
+  if(k==='screenoff'){ if(S.autoDim){S.idle=cur().dA; update()} else toast('Auto-dim is off') }
+  if(k==='reconnect'){ if(S.scn==='wanDown'){pending={kind:'reconnect',left:5}; toast('Reconnecting…')} else toast('Line is already up') }
+  if(k==='rerun'){toast('Checks repeated')}
+});
+$('#screen').addEventListener('input',e=>{
+  const r=e.target.closest('[data-range]'); if(!r) return;
+  S.brightness=+r.value; const o=$('#d-bv'); if(o) o.textContent=S.brightness+' %'; syncCtl(); update(); energy();
+});
+
+const RNG=[['brightness',v=>v+' %'],['dimLevel',v=>v+' %'],['dimAfter',fmtS],['offAfter',fmtS],['nightLevel',v=>v+' %'],['nightStart',fmtT],['nightEnd',fmtT],['clock',fmtT],['touches',v=>v+' / day']];
+function syncCtl(){
+  RNG.forEach(function(r){const i=$('#r-'+r[0]); if(!i) return; i.value=S[r[0]]; $('#o-'+r[0]).textContent=r[1](+S[r[0]])});
+  $('#o-warp').textContent=S.warp+'×'; $('#s-warp').value=String(S.warp);
+}
+RNG.forEach(function(r){
+  const i=$('#r-'+r[0]);
+  i.addEventListener('input',function(){
+    S[r[0]]=+i.value;
+    if(r[0]==='dimAfter'&&S.offAfter<S.dimAfter+10){S.offAfter=S.dimAfter+10}
+    if(r[0]==='offAfter'&&S.offAfter<S.dimAfter+10){S.dimAfter=Math.max(10,S.offAfter-10)}
+    syncCtl(); update(); energy(); if(r[0]==='brightness'||r[0]==='clock')renderScreen();
+  });
+});
+$('#s-warp').addEventListener('change',e=>{S.warp=+e.target.value; syncCtl()});
+$('#seg-scn').addEventListener('click',e=>{const b=e.target.closest('[data-scn]'); if(b) setScn(b.dataset.scn,true)});
+$('#b-knock').addEventListener('click',()=>{
+  const c=cur();
+  if(!S.wakeMotion){say('Knock ignored: Wake on knock is off in Settings.');return}
+  if(c.night){say('Knock ignored: the night window only wakes on touch or a critical alert.');return}
+  wake(); say('Knock detected: screen woke without a touch.'); update();
+});
+$('#b-burst').addEventListener('click',()=>{ if(S.scn==='ok'||S.scn==='slow'){ if(cur().p!=='active'){wake(); update()} S.page='home'; S.sub=null; renderScreen(); poll(true); say('Download burst: the gauge swings to the line rate, then settles.') } else say('No traffic to show while the line is down.') });
+$('#b-skip').addEventListener('click',()=>{S.idle+=30; update()});
+$('#b-saver').addEventListener('click',()=>{
+  if(!S.autoDim){say('Auto-dim is off in Settings, so the screensaver never starts.');return}
+  S.idle=cur().dA; say('Screensaver started: clock, date and the live connection face.'); update();
+});
+$$('[data-line]').forEach(b=>b.addEventListener('click',()=>{
+  S.line=b.dataset.line; $$('[data-line]').forEach(x=>x.setAttribute('aria-pressed',String(x===b))); resetTraffic(); renderScreen();
+}));
+
+function readout(){
+  const c=cur();
+  $('#ro-state').textContent=(c.night&&c.p!=='off'?'Night · ':'')+({active:'Active',saver:'Clock screensaver',off:'Off'})[c.p];
+  $('#ro-bl').textContent=c.b+' %';
+  $('#ro-cpu').textContent=c.cpu+' MHz';
+  $('#ro-wifi').textContent=c.wifi;
+  $('#ro-poll').textContent='every '+c.poll+' s ('+Math.round(3600/c.poll)+'/h)';
+  $('#ro-w').textContent=watts(c.p,c.b).toFixed(2)+' W';
+  const tot=S.clockSaver?c.dA+Math.max(60,c.dA):c.oA+Math.max(30,c.oA*.25);
+  const a=c.dA/tot*100, d=S.clockSaver?100-a:(c.oA-c.dA)/tot*100;
+  $('#tl-a').style.width=a+'%'; $('#tl-d').style.width=d+'%'; $('#tl-o').style.width=(100-a-d)+'%';
+  $('#tl-mk').style.left='calc('+(Math.min(S.idle,tot)/tot*100)+'% - 1px)';
+  $('#tl-note').textContent='Idle '+fmtS(S.idle)+'. Screensaver at '+fmtS(c.dA)+(S.clockSaver?', then it stays on as a clock.':', off at '+fmtS(c.oA)+'.')+(c.night?' Night window shortens the timers.':'')+(S.autoDim?'':' Auto-dim is off, so the screen stays awake.');
+  $$('#sm .st').forEach(s=>s.classList.toggle('on',s.dataset.s===c.p));
+  const sn=$('#sm-note'); if(sn) sn.textContent='Screensaver after '+fmtS(c.dA)+(S.clockSaver?'; it never turns off.':'; off after '+fmtS(c.oA)+'.')+' A critical alert holds the screen in the screensaver at least.';
+}
+function buildSM(){
+  $('#sm').innerHTML='<span class="st" data-s="active">ACTIVE</span><span class="ar">→ idle →</span><span class="st" data-s="saver">CLOCK SCREENSAVER</span><span class="ar">→ idle →</span><span class="st" data-s="off">OFF</span><span style="flex-basis:100%;color:var(--muted);margin-top:4px">OFF only happens with the clock screensaver switched off. Touch, knock, router alert or schedule from any state → ACTIVE.</span>';
+}
+function buildFaceRows(){
+  const R=[['happy','Router answers, WAN up, latency under 60 ms, all radios on','No'],['meh','Latency 60–200 ms, or speed under half of normal','No'],['worried','Router answers but WAN is down or the internet ping fails','Yes + chime'],['down','Router unreachable: ping and TR-064 both fail','Yes + chime'],['rebooting','Reboot sent from the screen, or router uptime reset; wait up to 3 min','No']];
+  $('#face-rows').innerHTML=R.map(r=>'<tr class="mc-'+r[0]+'"><td><div class="fm" style="color:var(--mc)">'+face(r[0],32)+'<span style="color:var(--ink)">'+r[0][0].toUpperCase()+r[0].slice(1)+'</span></div></td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>').join('');
+}
+function energy(){
+  const N=S.touches, dA=S.dimAfter, oA=S.offAfter;
+  const nightH=S.nightOn?((S.nightEnd-S.nightStart+1440)%1440)/60:0, fN=nightH/24;
+  const act=Math.min(86400,N*dA), rest=86400-act;
+  const lvN=Math.max(1,Math.round(S.nightLevel/3));
+  const aW=watts('active',S.brightness);
+  const whSaver=(act*aW+rest*((1-fN)*watts('saver',S.dimLevel)+fN*watts('saver',lvN)))/3600;
+  const sv=Math.min(rest,N*(oA-dA)), off=rest-sv;
+  const whOff=(act*aW+sv*watts('saver',S.dimLevel)+off*watts('off',0))/3600;
+  const base=watts('active',100)*24, mine=S.clockSaver?whSaver:whOff;
+  const bar=(l,v,cls,s)=>'<div class="bar'+(s?' sel':'')+'"><span>'+l+'</span><div class="tr"><b class="'+cls+'" style="width:'+Math.max(2,v/base*100).toFixed(1)+'%"></b></div><span>'+v.toFixed(1)+' Wh</span></div>';
+  $('#en-bars').innerHTML=bar('Always on',base,'p',false)+bar('Clock screensaver',whSaver,S.clockSaver?'':'g',S.clockSaver)+bar('Off when idle',whOff,S.clockSaver?'g':'',!S.clockSaver);
+  $('#en-note').textContent='Your current setting: about '+(mine*365/1000).toFixed(1)+' kWh a year, '+Math.round((1-mine/base)*100)+' % below always-on. Keeping the clock lit costs about '+((whSaver-whOff)*365/1000).toFixed(1)+' kWh a year more than letting the screen go dark.';
+}
+
+let last=Date.now();
+function update(){
+  if(tab!=='screen-power') return;
+  const c=cur();
+  if(c.p!==prevP||S.scn!==prevScn){prevP=c.p; prevScn=S.scn; renderScreen()} else applyVeil(c);
+  readout();
+}
+function poll(burst){
+  traffic(burst);
+  const pd=$('#d-pd'); if(pd){pd.classList.add('pulse'); setTimeout(()=>{const x=$('#d-pd'); if(x)x.classList.remove('pulse')},350)}
+  if(cur().p==='active'&&S.page==='home'){setGauge('dn');setGauge('up')}
+}
+setInterval(function(){
+  const t=Date.now(), dt=Math.min(1,(t-last)/1000); last=t;
+  if(tab!=='screen-power') return;
+  const ds=dt*S.warp;
+  S.idle+=ds; S.clock=(S.clock+ds/60)%1440; S.since+=ds;
+  if(holdT) S.idle=0;
+  if(pending){pending.left-=ds; if(pending.left<=0){finishPending()}}
+  pollAcc+=ds; const c=cur(); if(pollAcc>=c.poll){pollAcc=0; poll()}
+  const k=$('#d-clk'); if(k) k.textContent=fmtT(S.clock); const k2=$('#d-clk2'); if(k2) k2.textContent=fmtT(S.clock);
+  const sb=$('#d-sub'); if(sb) sb.textContent=(c.p==='active'?subText:saverText)(moodOf());
+  const ck=$('#r-clock'); if(ck&&document.activeElement!==ck){ck.value=Math.floor(S.clock/5)*5; $('#o-clock').textContent=fmtT(S.clock)}
+  update();
+},250);
+
+function fit(){
+  const w=$('#devwrap').clientWidth; if(!w) return;
+  const s=Math.min(1,w/500);
+  $('#bezel').style.transform='scale('+s+')';
+  $('#devbox').style.width=(500*s)+'px'; $('#devbox').style.height=(340*s)+'px';
+}
+window.addEventListener('resize',fit);
+if('ResizeObserver' in window) new ResizeObserver(fit).observe($('#devwrap'));
+
+/* ---------------- build plan + dimensions ---------------- */
+const PLAN=[
+ {t:'Before the board arrives',w:'before the board arrives',items:['Get a router with TR-064; real work needs it','Set up PlatformIO and the LVGL PC simulator; render the pages at 480×320 landscape','Write the mock router server with five situations: normal, slow, WAN down, router silent, rebooting','Fix the data structures: snapshot (including router model and firmware), settings, event log','Turn the faces and icons from this page into LVGL assets, including the clock screensaver layout']},
+ {t:'Bring-up on arrival',w:'when the board arrives',items:['Check the box contents; measure the board and case against the drawing','Flash the vendor demo; identify the display and touch chips; confirm landscape rotation and touch mapping','Find the backlight control, power-chip rails and motion-sensor interrupt in the docs','Measure current at each brightness with a USB meter; replace the planning figures','Decide the wall mount and cable route']},
+ {t:'Firmware skeleton',w:'week 1',items:['Display, touch and LVGL running landscape with partial refresh','Backlight dimming through a gamma table','Wi-Fi from stored settings, first-run setup page, NTP and clock','Clock screensaver with the face, then Settings and About pages saved to flash']},
+ {t:'Router link',w:'needs the FRITZ!Box',items:['Create the dedicated router user; enable access for applications','TR-064 digest login and calls: DeviceInfo (model, firmware, uptime), WAN status, link rate, Hosts, Wi-Fi radios','Compare every value against fritzconnection on the PC','Layered checks: router ping, internet ping, DNS timing','State store and mood engine with the 3-sample rule']},
+ {t:'Power management',w:'week 2–3',items:['State machine: Active, clock screensaver, Off, and the night window','Wake on touch, knock and alert; first tap only wakes','CPU frequency scaling and Wi-Fi modem sleep; poll plan per state; clock redraw once a minute','Measure, tune, then a 24 h run with logging']},
+ {t:'Polish and mount',w:'before the fibre switch',items:['Chimes and mute','Reboot and Reconnect with hold-to-confirm, tested on the real router','Over-the-air updates','Hang it beside the router; optional status.json for the tablet']},
+ {t:'Fibre switch',w:'when you switch to fibre',items:['Confirm the screen shows the fibre link type and rates in Diagnose and About router','Re-tune the slow and down thresholds on the new line','Re-test Reconnect and Reboot']}
+];
+let done={};
+try{done=JSON.parse(localStorage.getItem('rs-plan-v1')||'{}')||{}}catch(e){done={}}
+function buildPlan(){
+  $('#phases').innerHTML=PLAN.map((p,i)=>'<div class="ph"><h3>'+(i+1)+'. '+p.t+' <small>'+p.w+'</small></h3>'+
+    p.items.map((t,j)=>{const id=i+'-'+j; return '<label class="ck" for="ck-'+id+'"><input type="checkbox" id="ck-'+id+'" data-ck="'+id+'"'+(done[id]?' checked':'')+'><span>'+t+'</span></label>'}).join('')+'</div>').join('');
+  const q=MODS.filter(m=>m.verify);
+  $('#oq').innerHTML='<ul>'+q.map(m=>'<li><button class="go" data-q="'+m.id+'">'+m.name+'</button><div>'+m.verify+'</div></li>').join('')+'</ul>';
+  prog();
+}
+function prog(){
+  const tot=PLAN.reduce((a,p)=>a+p.items.length,0), n=Object.keys(done).filter(k=>done[k]).length;
+  $('#prog-b').style.width=(n/tot*100)+'%'; $('#prog-t').textContent=n+' of '+tot+' steps done';
+}
+$('#phases').addEventListener('change',e=>{
+  const c=e.target.closest('[data-ck]'); if(!c) return;
+  if(c.checked) done[c.dataset.ck]=true; else delete done[c.dataset.ck];
+  try{localStorage.setItem('rs-plan-v1',JSON.stringify(done))}catch(x){}
+  prog();
+});
+$('#oq').addEventListener('click',e=>{const b=e.target.closest('[data-q]'); if(b){setTab('architecture',true); showDetail(b.dataset.q)}});
+
+function dimsSVG(){
+  const s=3.6, ox=40, oy=34, W=92.44, H=61, X=v=>ox+v*s, Y=v=>oy+v*s;
+  const vw=ox+W*s+44, vh=oy+H*s+50;
+  const holes=[[10.22,6.25],[82.22,6.25],[10.22,54.75],[82.22,54.75]];
+  const dimH=(x1,x2,y,t)=>'<line x1="'+x1+'" y1="'+y+'" x2="'+x2+'" y2="'+y+'" stroke="var(--muted)"/><line x1="'+x1+'" y1="'+(y-4)+'" x2="'+x1+'" y2="'+(y+4)+'" stroke="var(--muted)"/><line x1="'+x2+'" y1="'+(y-4)+'" x2="'+x2+'" y2="'+(y+4)+'" stroke="var(--muted)"/><text x="'+((x1+x2)/2)+'" y="'+(y-5)+'" text-anchor="middle">'+t+'</text>';
+  const dimV=(y1,y2,x,t)=>'<line x1="'+x+'" y1="'+y1+'" x2="'+x+'" y2="'+y2+'" stroke="var(--muted)"/><line x1="'+(x-4)+'" y1="'+y1+'" x2="'+(x+4)+'" y2="'+y1+'" stroke="var(--muted)"/><line x1="'+(x-4)+'" y1="'+y2+'" x2="'+(x+4)+'" y2="'+y2+'" stroke="var(--muted)"/><text transform="rotate(-90 '+(x-6)+' '+((y1+y2)/2)+')" x="'+(x-6)+'" y="'+((y1+y2)/2)+'" text-anchor="middle">'+t+'</text>';
+  return '<svg viewBox="0 0 '+vw+' '+vh+'" role="img" aria-label="Board outline with visible area and four mounting holes, dimensions in millimetres">'+
+   '<rect x="'+X(0)+'" y="'+Y(0)+'" width="'+W*s+'" height="'+H*s+'" rx="'+6*s+'" fill="var(--surface-2)" stroke="var(--ink)" stroke-width="1.5"/>'+
+   '<rect x="'+X(9.5)+'" y="'+Y(6.02)+'" width="'+73.44*s+'" height="'+48.96*s+'" fill="#0b1116" stroke="var(--data)" stroke-width="1.5"/>'+
+   '<text x="'+X(46.22)+'" y="'+(Y(30.5)-2)+'" text-anchor="middle" style="fill:#9fb3bd">visible area</text><text x="'+X(46.22)+'" y="'+(Y(30.5)+14)+'" text-anchor="middle" style="fill:#9fb3bd">73.44 × 48.96</text>'+
+   holes.map(h=>'<circle cx="'+X(h[0])+'" cy="'+Y(h[1])+'" r="4.6" fill="var(--bg)" stroke="var(--power)" stroke-width="1.8"/><circle cx="'+X(h[0])+'" cy="'+Y(h[1])+'" r="1.4" fill="var(--power)"/>').join('')+
+   dimH(X(0),X(W),oy-14,'92.44')+dimV(Y(0),Y(H),ox-16,'61.00')+dimH(X(10.22),X(82.22),Y(H)+22,'72.00')+dimV(Y(6.25),Y(54.75),X(W)+18,'48.50')+
+   '<text x="'+X(10.22)+'" y="'+(Y(H)+40)+'" text-anchor="start" class="mut">M2 holes (orange)</text></svg>';
+}
+$('#dims').innerHTML=dimsSVG();
+
+resetTraffic(); buildMap(); buildSM(); buildFaceRows(); buildPlan(); syncCtl(); energy();
+if(window.matchMedia('(min-width:960px)').matches) showDetail('net'); else clearDetail();
+setTab(location.hash.slice(1)||'architecture',false);
+renderScreen(); readout(); fit();
+window.__rs={S,setTab,showDetail,cur,setScn,renderScreen,update};
+})();
+</script>
+</body>
+</html>
