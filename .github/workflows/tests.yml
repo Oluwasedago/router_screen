@@ -1,0 +1,53 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pc-tests:
+    name: PC tests (no hardware)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Mock router tests
+        run: python -m unittest -v test_mock_router
+        working-directory: tools/mock_router
+      - name: Build host tests
+        run: >
+          mkdir -p build &&
+          g++ -std=c++17 -Wall -Wextra -O1
+          -I firmware/lib/tr064/src -I firmware/lib/model/src -I tests/host
+          firmware/lib/tr064/src/*.cpp firmware/lib/model/src/*.cpp tests/host/*.cpp
+          -o build/test_host
+      - name: Unit tests, then client against the mock router
+        run: |
+          python tools/mock_router/mock_router.py --port 49000 --reboot-secs 2 --busy-secs 1 \
+            --wan-sync-secs 1 --silent-hold 2 --quiet &
+          sleep 1
+          ./build/test_host 127.0.0.1 49000
+
+  esp32s3-build:
+    name: ESP32-S3 builds (compile only, no flashing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Bring-up firmware
+        run: pio run -d firmware -e board
+      - name: tr064 + model libraries (example sketch)
+        run: >
+          pio ci firmware/lib/tr064/examples/basic/basic.ino
+          --lib firmware/lib/tr064 --lib firmware/lib/model
+          --project-conf firmware/platformio.ini -e board

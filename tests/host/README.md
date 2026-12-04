@@ -44,7 +44,7 @@ build/test_host
 Against the mock (the timings in the test expect these flags):
 
 ```sh
-python tools/mock_router/mock_router.py --reboot-secs 2 --wan-sync-secs 1 --silent-hold 2 --quiet &
+python tools/mock_router/mock_router.py --reboot-secs 2 --busy-secs 1 --wan-sync-secs 1 --silent-hold 2 --quiet &
 build/test_host 127.0.0.1 49000
 ```
 

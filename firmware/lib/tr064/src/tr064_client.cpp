@@ -8,6 +8,7 @@ namespace tr064 {
 
 const char* const Client::kDeviceInfo = "urn:dslforum-org:service:DeviceInfo:1";
 const char* const Client::kDeviceConfig = "urn:dslforum-org:service:DeviceConfig:1";
+const char* const Client::kWanPpp = "urn:dslforum-org:service:WANPPPConnection:1";
 const char* const Client::kWanIp = "urn:dslforum-org:service:WANIPConnection:1";
 const char* const Client::kWanCommon = "urn:dslforum-org:service:WANCommonInterfaceConfig:1";
 const char* const Client::kHosts = "urn:dslforum-org:service:Hosts:1";
@@ -25,6 +26,7 @@ const char* resultName(Result r) {
     case Result::Fault: return "Fault";
     case Result::BadResponse: return "BadResponse";
     case Result::NoService: return "NoService";
+    case Result::Busy: return "Busy";
   }
   return "?";
 }
@@ -54,6 +56,7 @@ Client::Client(Transport& transport, std::string user, std::string password, uin
 
 void Client::reset() {
   controlUrls_.clear();
+  wanService_.clear();
   challenge_ = DigestChallenge();
   nc_ = 0;
 }
@@ -89,9 +92,11 @@ Result Client::discover() {
   HttpResponse resp;
   const Result r = fromTransport(transport_.send(req, resp));
   if (r != Result::Ok) return r;
+  if (resp.status == 503) return Result::Busy;
   if (resp.status != 200) return Result::BadResponse;
 
   controlUrls_.clear();
+  wanService_.clear();
   std::string inner;
   size_t pos = 0, end = 0;
   while (xmlFindElement(resp.body, "service", inner, pos, &end)) {
@@ -149,6 +154,7 @@ Result Client::call(const std::string& serviceType, const std::string& action, c
   const Result r = sendWithAuth(req, resp);
   if (r != Result::Ok) return r;
   if (resp.status == 401) return Result::AuthFailed;
+  if (resp.status == 503) return Result::Busy;
 
   if (resp.status == 500) {
     std::string code;
@@ -177,19 +183,48 @@ Result Client::getDeviceInfo(DeviceInfo& o) {
   return r;
 }
 
+const std::string& Client::wanService() {
+  if (wanService_.empty()) {
+    if (controlUrls_.empty()) discover();
+    wanService_ = hasService(kWanPpp) ? kWanPpp : kWanIp;
+  }
+  return wanService_;
+}
+
 Result Client::getWanStatus(WanStatus& o) {
-  Args a;
-  const Result r = call(kWanIp, "GetStatusInfo", {}, a);
-  if (r != Result::Ok) return r;
-  o.connectionStatus = get(a, "NewConnectionStatus");
-  o.lastError = get(a, "NewLastConnectionError");
-  o.uptimeSeconds = getU32(a, "NewUptime");
-  return r;
+  Result chosen = Result::NoService;
+  bool have = false;
+  for (const char* service : {kWanPpp, kWanIp}) {
+    Args a;
+    const Result r = call(service, "GetStatusInfo", {}, a);
+    if (r == Result::NoService) continue;
+    if (r != Result::Ok) {
+      // A network-level failure will not get better on the other service.
+      if (r != Result::Fault && r != Result::AuthFailed) return r;
+      if (!have) chosen = r;
+      continue;
+    }
+    WanStatus w;
+    w.service = service;
+    w.connectionStatus = get(a, "NewConnectionStatus");
+    w.lastError = get(a, "NewLastConnectionError");
+    w.uptimeSeconds = getU32(a, "NewUptime");
+    // Keep the first answer unless a later one is connected, or the first was
+    // just the unused service ("Unconfigured").
+    if (!have || w.connected() || o.connectionStatus == "Unconfigured") {
+      o = w;
+      have = true;
+      chosen = Result::Ok;
+    }
+    if (w.connected()) break;
+  }
+  if (have && o.connectionStatus != "Unconfigured") wanService_ = o.service;
+  return chosen;
 }
 
 Result Client::getExternalIp(std::string& o) {
   Args a;
-  const Result r = call(kWanIp, "GetExternalIPAddress", {}, a);
+  const Result r = call(wanService(), "GetExternalIPAddress", {}, a);
   if (r == Result::Ok) o = get(a, "NewExternalIPAddress");
   return r;
 }
@@ -264,7 +299,7 @@ Result Client::setWlanPassphrase(int n, const std::string& passphrase) {
 
 Result Client::reconnect() {
   Args a;
-  return call(kWanIp, "ForceTermination", {}, a);
+  return call(wanService(), "ForceTermination", {}, a);
 }
 
 Result Client::reboot() {

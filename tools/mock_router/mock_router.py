@@ -14,7 +14,14 @@ Scenarios (switch with --scenario or GET /_mock/scenario?name=...):
   wan_down  router answers, WAN disconnected, counters frozen
   silent    router accepts connections but never replies
   rebooting connections dropped for --reboot-secs, then the router comes back
-            with uptime 0 and counters reset; WAN takes a few seconds to sync
+            with uptime 0 and counters reset; WAN takes a few seconds to sync.
+            For the last --busy-secs of the reboot it answers HTTP 503
+            (web server up, TR-064 not ready yet; expected, not verified)
+
+WAN connection service (--wan-mode): a FRITZ!Box lists both WANPPPConnection:1
+and WANIPConnection:1. On PPPoE lines (typical for DSL) the PPP one is expected
+to carry the real state and the IP one to say "Unconfigured"; --wan-mode ip
+swaps them. Expected, not verified on a real router.
 
 Control endpoints (no auth, mock only):
   GET /_mock/state                 JSON snapshot of the mock's state
@@ -33,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 SCENARIOS = ("normal", "slow", "wan_down", "silent", "rebooting")
+WAN_MODES = ("ppp", "ip")
 REALM = "F!Box SOAP-Auth"  # the realm AVM documents; harmless for a mock
 NS = "urn:dslforum-org:service:"
 WRAP = 2 ** 32
@@ -85,13 +93,18 @@ class Router:
     """The mock's state. All methods are called under self.lock."""
 
     def __init__(self, scenario="normal", line="dsl", reboot_secs=20.0,
-                 wan_sync_secs=5.0, counter_start=WRAP - 200_000_000, seed=None):
+                 wan_sync_secs=5.0, counter_start=WRAP - 200_000_000, seed=None,
+                 wan_mode="ppp", busy_secs=0.0):
         self.lock = threading.RLock()
         self.rng = random.Random(seed)
         self.line = line
         self.reboot_secs = reboot_secs
         self.wan_sync_secs = wan_sync_secs
         self.counter_start = counter_start
+        if wan_mode not in WAN_MODES:
+            raise ValueError("unknown wan mode: %s" % wan_mode)
+        self.wan_mode = wan_mode
+        self.busy_secs = busy_secs
         self.scenario = "normal"
         self.ext_ip_n = 1
         self.wlan = {
@@ -150,6 +163,12 @@ class Router:
     def wan_connected(self, now):
         return self.scenario not in ("wan_down", "rebooting") and now >= self.wan_up_at
 
+    def reboot_phase(self, now):
+        """None when not rebooting, else "down" (no reply) or "busy" (HTTP 503)."""
+        if self.scenario != "rebooting":
+            return None
+        return "busy" if now >= self.reboot_until - self.busy_secs else "down"
+
     def wan_status(self, now):
         if self.scenario == "wan_down":
             return "Disconnected"
@@ -160,6 +179,7 @@ class Router:
         self.tick(now)
         return {
             "scenario": self.scenario,
+            "wan_mode": self.wan_mode,
             "line": self.line,
             "uptime_s": int(now - self.boot_time),
             "wan": self.wan_status(now),
@@ -186,20 +206,26 @@ class Router:
                     ("NewProvisioningCode", ""), ("NewUpTime", int(now - self.boot_time)),
                     ("NewDeviceLog", "")]
 
-        if key == ("WANIPConnection:1", "GetStatusInfo"):
-            st = self.wan_status(now)
-            return [("NewConnectionStatus", st),
-                    ("NewLastConnectionError", "ERROR_NONE" if st != "Disconnected" else "ERROR_NO_CARRIER"),
-                    ("NewUptime", int(now - self.wan_up_at) if connected else 0)]
-        if key == ("WANIPConnection:1", "GetExternalIPAddress"):
-            # 203.0.113.0/24 is a documentation range (RFC 5737).
-            return [("NewExternalIPAddress", "203.0.113.%d" % self.ext_ip_n if connected else "0.0.0.0")]
-        if key == ("WANIPConnection:1", "ForceTermination"):
-            if self.scenario == "wan_down":
-                raise SoapFault(501, "Action Failed")
-            self.wan_up_at = now + max(3.0, self.wan_sync_secs)
-            self.ext_ip_n = self.ext_ip_n % 250 + 1
-            return []
+        if service in ("WANPPPConnection:1", "WANIPConnection:1"):
+            active = service == ("WANPPPConnection:1" if self.wan_mode == "ppp" else "WANIPConnection:1")
+            if action == "GetStatusInfo":
+                if not active:
+                    return [("NewConnectionStatus", "Unconfigured"),
+                            ("NewLastConnectionError", "ERROR_NONE"), ("NewUptime", 0)]
+                st = self.wan_status(now)
+                return [("NewConnectionStatus", st),
+                        ("NewLastConnectionError", "ERROR_NONE" if st != "Disconnected" else "ERROR_NO_CARRIER"),
+                        ("NewUptime", int(now - self.wan_up_at) if connected else 0)]
+            if action == "GetExternalIPAddress":
+                # 203.0.113.0/24 is a documentation range (RFC 5737).
+                ok = active and connected
+                return [("NewExternalIPAddress", "203.0.113.%d" % self.ext_ip_n if ok else "0.0.0.0")]
+            if action == "ForceTermination":
+                if self.scenario == "wan_down" or not active:
+                    raise SoapFault(501, "Action Failed")
+                self.wan_up_at = now + max(3.0, self.wan_sync_secs)
+                self.ext_ip_n = self.ext_ip_n % 250 + 1
+                return []
 
         if key == ("WANCommonInterfaceConfig:1", "GetCommonLinkProperties"):
             phys = "Down" if self.scenario == "wan_down" else ("Up" if connected else "Initializing")
@@ -276,6 +302,7 @@ SERVICES = [
     ("WLANConfiguration:2", "/upnp/control/wlanconfig2", "lan"),
     ("WLANConfiguration:3", "/upnp/control/wlanconfig3", "lan"),
     ("WANCommonInterfaceConfig:1", "/upnp/control/wancommonifconfig1", "wan"),
+    ("WANPPPConnection:1", "/upnp/control/wanpppconn1", "wanconn"),
     ("WANIPConnection:1", "/upnp/control/wanipconnection1", "wanconn"),
 ]
 CONTROL = {url: svc for svc, url, _ in SERVICES}
@@ -393,7 +420,11 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return True
         if scn == "rebooting":
-            self.close_connection = True  # drop without a reply
+            with r.lock:
+                phase = r.reboot_phase(time.monotonic())
+            if phase == "busy":
+                self._send(503, "booting", "text/plain")
+            self.close_connection = True  # "down": drop without a reply
             return True
         if scn == "slow" and self.server.slow_delay:
             time.sleep(self.server.slow_delay)
@@ -494,13 +525,16 @@ def main():
     ap.add_argument("--line", choices=sorted(LINES), default="dsl")
     ap.add_argument("--reboot-secs", type=float, default=20.0)
     ap.add_argument("--wan-sync-secs", type=float, default=5.0)
+    ap.add_argument("--busy-secs", type=float, default=5.0, help="last part of a reboot answered with HTTP 503 (s)")
+    ap.add_argument("--wan-mode", choices=WAN_MODES, default="ppp", help="which WAN connection service carries the state")
     ap.add_argument("--slow-delay", type=float, default=0.8, help="reply delay in the slow scenario (s)")
     ap.add_argument("--silent-hold", type=float, default=30.0, help="how long a silent request is held open (s)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
-    router = Router(a.scenario, a.line, a.reboot_secs, a.wan_sync_secs)
+    router = Router(a.scenario, a.line, a.reboot_secs, a.wan_sync_secs, wan_mode=a.wan_mode, busy_secs=a.busy_secs)
     srv = MockServer((a.host, a.port), router, a.user, a.password, a.slow_delay, a.silent_hold, a.quiet)
-    print("mock router on http://%s:%d  scenario=%s line=%s user=%s" % (a.host, a.port, a.scenario, a.line, a.user))
+    print("mock router on http://%s:%d  scenario=%s line=%s wan=%s user=%s"
+          % (a.host, a.port, a.scenario, a.line, a.wan_mode, a.user))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

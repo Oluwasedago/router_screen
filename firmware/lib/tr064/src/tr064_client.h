@@ -22,6 +22,7 @@ enum class Result {
   Fault,        // router replied with a SOAP fault; see lastFaultCode()
   BadResponse,  // reply could not be understood
   NoService,    // the router does not offer this service
+  Busy,         // HTTP 503: router is up but TR-064 is not ready (booting)
 };
 
 const char* resultName(Result r);
@@ -32,7 +33,8 @@ struct DeviceInfo {
 };
 
 struct WanStatus {
-  std::string connectionStatus;  // "Connected", "Connecting", "Disconnected", ...
+  std::string service;           // which connection service answered (PPP or IP URN)
+  std::string connectionStatus;  // "Connected", "Connecting", "Disconnected", "Unconfigured", ...
   std::string lastError;
   uint32_t uptimeSeconds = 0;
   bool connected() const { return connectionStatus == "Connected"; }
@@ -72,6 +74,10 @@ class Client {
   Result call(const std::string& serviceType, const std::string& action, const Args& in, Args& out);
 
   Result getDeviceInfo(DeviceInfo& out);
+  // A FRITZ!Box lists both WANPPPConnection and WANIPConnection; which one
+  // carries the real state depends on the line (PPPoE on most DSL). Tries PPP
+  // first, then IP, prefers the one that says Connected and remembers it for
+  // getExternalIp() and reconnect(). Expected behaviour, not verified.
   Result getWanStatus(WanStatus& out);
   Result getExternalIp(std::string& out);
   Result getLinkProperties(LinkProperties& out);
@@ -84,7 +90,7 @@ class Client {
   Result getWlanInfo(int n, WlanInfo& out);
   Result getWlanPassphrase(int n, std::string& out);
   Result setWlanPassphrase(int n, const std::string& passphrase);
-  Result reconnect();  // WANIPConnection ForceTermination
+  Result reconnect();  // ForceTermination on the remembered WAN connection service
   Result reboot();     // DeviceConfig Reboot (needs its own user right)
 
   int lastFaultCode() const { return faultCode_; }
@@ -92,6 +98,7 @@ class Client {
 
   static const char* const kDeviceInfo;
   static const char* const kDeviceConfig;
+  static const char* const kWanPpp;
   static const char* const kWanIp;
   static const char* const kWanCommon;
   static const char* const kHosts;
@@ -101,10 +108,12 @@ class Client {
   Result sendWithAuth(HttpRequest& req, HttpResponse& resp);
   static Result fromTransport(TransportError e);
   std::string nextCnonce();
+  const std::string& wanService();
 
   Transport& transport_;
   std::string user_, password_;
   std::map<std::string, std::string> controlUrls_;  // service type -> control URL
+  std::string wanService_;                          // chosen by getWanStatus()
   DigestChallenge challenge_;
   uint32_t nc_ = 0;
   uint32_t rng_;

@@ -106,7 +106,10 @@ class Basics(MockTestCase):
         self.assertGreaterEqual(int(v["NewUpTime"]), 0)
 
     def test_wan_connected_and_link(self):
-        self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connected")
+        # Default --wan-mode ppp: the PPP service carries the state, the IP one is unused.
+        self.assertEqual(self.soap("WANPPPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connected")
+        self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Unconfigured")
+        self.assertEqual(self.fault_code("WANIPConnection:1", "ForceTermination"), 501)
         link = self.soap("WANCommonInterfaceConfig:1", "GetCommonLinkProperties")
         self.assertEqual(link["NewPhysicalLinkStatus"], "Up")
         self.assertEqual(int(link["NewLayer1DownstreamMaxBitRate"]), 87_000_000)
@@ -150,11 +153,11 @@ class Scenarios(MockTestCase):
 
     def test_wan_down(self):
         self.scenario("wan_down")
-        self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Disconnected")
-        self.assertEqual(self.soap("WANIPConnection:1", "GetExternalIPAddress")["NewExternalIPAddress"], "0.0.0.0")
+        self.assertEqual(self.soap("WANPPPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Disconnected")
+        self.assertEqual(self.soap("WANPPPConnection:1", "GetExternalIPAddress")["NewExternalIPAddress"], "0.0.0.0")
         self.assertEqual(self.soap("WANCommonInterfaceConfig:1", "GetCommonLinkProperties")["NewPhysicalLinkStatus"], "Down")
         self.scenario("normal")
-        self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connecting")
+        self.assertEqual(self.soap("WANPPPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connecting")
 
     def test_slow_delays_replies(self):
         self.scenario("slow")
@@ -180,6 +183,31 @@ class Scenarios(MockTestCase):
         self.assertLessEqual(int(v["NewUpTime"]), max(before, 1))
         rx = int(self.soap("WANCommonInterfaceConfig:1", "GetTotalBytesReceived")["NewTotalBytesReceived"])
         self.assertLess(rx, 100_000_000)  # counters restarted from zero
+
+
+class IpMode(MockTestCase):
+    router_kwargs = dict(wan_mode="ip")
+
+    def test_ip_service_carries_state(self):
+        self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connected")
+        self.assertEqual(self.soap("WANPPPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Unconfigured")
+        self.assertTrue(self.soap("WANIPConnection:1", "GetExternalIPAddress")["NewExternalIPAddress"]
+                        .startswith("203.0.113."))
+
+
+class BusyWhileBooting(MockTestCase):
+    router_kwargs = dict(reboot_secs=1.0, busy_secs=0.5)
+
+    def test_503_late_in_reboot(self):
+        self.scenario("rebooting")
+        with self.assertRaises(Exception):  # first half: connection dropped
+            self.soap("DeviceInfo:1", "GetInfo", timeout=1)
+        time.sleep(0.6)
+        with self.assertRaises(urllib.error.HTTPError) as cm:  # second half: 503
+            self.soap("DeviceInfo:1", "GetInfo", timeout=1)
+        self.assertEqual(cm.exception.code, 503)
+        time.sleep(0.6)
+        self.soap("DeviceInfo:1", "GetInfo")
 
 
 if __name__ == "__main__":

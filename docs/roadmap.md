@@ -10,6 +10,10 @@ Same order as "Next work" in `CLAUDE.md`.
 - [x] TR-064 client: digest login, SOAP, DeviceInfo, counters (`firmware/lib/tr064`, tested against the mock)
 - [x] Model: byte counters to Mbit/s, mood engine, diagnose chain, gauge scale (`firmware/lib/model`)
 - [x] Host tests compile and pass, including against the mock (`tests/host`)
+- [x] WAN state from the PPP or IP connection service, HTTP 503 while booting reported as busy
+- [x] ESP32 network transport; tr064 and model libraries compile for the ESP32-S3 (not yet run on the board)
+- [x] CI: mock tests, host tests against the mock, ESP32-S3 builds
+- [x] Router bought: FRITZ!Box 5690 Pro; public service list read
 - [ ] Check every service and action name against a real router (`tools/router_probe.py`)
 
 ## 2. Board bring-up

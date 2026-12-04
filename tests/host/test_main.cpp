@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <thread>
 
@@ -117,6 +118,113 @@ static void testHttp() {
   const std::string s = httpSerialize(q, "h:1");
   CHECK(s.find("POST /x HTTP/1.1\r\nHost: h:1\r\n") == 0);
   CHECK(s.find("Content-Length: 3\r\n") != std::string::npos);
+}
+
+// Scripted router: answers by "path#action" (or path for GET), no login.
+class FakeRouter : public Transport {
+ public:
+  std::map<std::string, std::pair<int, std::string>> replies;
+  std::vector<std::string> calls;
+  TransportError send(const HttpRequest& req, HttpResponse& resp) override {
+    std::string key = req.path;
+    const std::string sa = headerOf(req, "SOAPAction");
+    const size_t hash = sa.find('#');
+    if (hash != std::string::npos) key += "#" + sa.substr(hash + 1, sa.size() - hash - 2);
+    calls.push_back(key);
+    const auto it = replies.find(key);
+    if (it == replies.end()) return TransportError::Connect;
+    resp = HttpResponse();
+    resp.status = it->second.first;
+    resp.body = it->second.second;
+    return TransportError::None;
+  }
+  static std::string headerOf(const HttpRequest& r, const char* name) {
+    for (const auto& h : r.headers)
+      if (h.first == name) return h.second;
+    return std::string();
+  }
+};
+
+static std::string fakeDesc(bool withPpp) {
+  std::string svc;
+  if (withPpp)
+    svc += "<service><serviceType>urn:dslforum-org:service:WANPPPConnection:1</serviceType>"
+           "<controlURL>/ppp</controlURL></service>";
+  svc += "<service><serviceType>urn:dslforum-org:service:WANIPConnection:1</serviceType>"
+         "<controlURL>/ip</controlURL></service>";
+  return "<root><device><serviceList>" + svc + "</serviceList></device></root>";
+}
+
+static std::string fakeStatus(const char* status) {
+  return std::string("<s:Envelope><s:Body><u:GetStatusInfoResponse><NewConnectionStatus>") + status +
+         "</NewConnectionStatus><NewLastConnectionError>ERROR_NONE</NewLastConnectionError>"
+         "<NewUptime>5</NewUptime></u:GetStatusInfoResponse></s:Body></s:Envelope>";
+}
+
+static void testWanServiceChoice() {
+  const std::string ok = "<s:Envelope><s:Body><u:ForceTerminationResponse/></s:Body></s:Envelope>";
+  {  // PPPoE line: PPP carries the state, IP is unused.
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    f.replies["/ppp#GetStatusInfo"] = {200, fakeStatus("Connected")};
+    f.replies["/ip#GetStatusInfo"] = {200, fakeStatus("Unconfigured")};
+    f.replies["/ppp#ForceTermination"] = {200, ok};
+    Client c(f, "u", "p");
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+    CHECK(ws.connected() && ws.service == Client::kWanPpp);
+    CHECK(f.calls.back() == "/ppp#GetStatusInfo");  // stopped once connected
+    CHECK_RESULT(c.reconnect(), Result::Ok);         // goes to the PPP service
+  }
+  {  // IP line: PPP unused, IP connected.
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    f.replies["/ppp#GetStatusInfo"] = {200, fakeStatus("Unconfigured")};
+    f.replies["/ip#GetStatusInfo"] = {200, fakeStatus("Connected")};
+    f.replies["/ip#ForceTermination"] = {200, ok};
+    Client c(f, "u", "p");
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+    CHECK(ws.connected() && ws.service == Client::kWanIp);
+    CHECK_RESULT(c.reconnect(), Result::Ok);
+  }
+  {  // Line down on PPP: report PPP's "Disconnected", not IP's "Unconfigured".
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    f.replies["/ppp#GetStatusInfo"] = {200, fakeStatus("Disconnected")};
+    f.replies["/ip#GetStatusInfo"] = {200, fakeStatus("Unconfigured")};
+    Client c(f, "u", "p");
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+    CHECK(ws.connectionStatus == "Disconnected" && ws.service == Client::kWanPpp);
+  }
+  {  // Router without PPP service: IP only.
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(false)};
+    f.replies["/ip#GetStatusInfo"] = {200, fakeStatus("Connected")};
+    Client c(f, "u", "p");
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+    CHECK(ws.service == Client::kWanIp);
+  }
+  {  // Network failure on the first service is returned at once.
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    Client c(f, "u", "p");
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Unreachable);
+    CHECK(f.calls.back() == "/ppp#GetStatusInfo");
+  }
+  {  // 503 while booting, on discovery and on a call.
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {503, "booting"};
+    Client c(f, "u", "p");
+    CHECK_RESULT(c.discover(), Result::Busy);
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    f.replies["/ppp#GetStatusInfo"] = {503, "booting"};
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Busy);
+  }
 }
 
 static void testRateMeter() {
@@ -260,7 +368,7 @@ static bool setScenario(SocketTransport& t, const char* name) {
   return t.send(q, r) == TransportError::None && r.status == 200;
 }
 
-// Expects the mock to run with: --reboot-secs 2 --wan-sync-secs 1 --silent-hold 2
+// Expects the mock to run with: --reboot-secs 2 --busy-secs 1 --wan-sync-secs 1 --silent-hold 2
 static void testAgainstMock(const std::string& host, int port) {
   SocketTransport t(host, port, 3000);
   SocketTransport control(host, port, 3000);
@@ -284,6 +392,7 @@ static void testAgainstMock(const std::string& host, int port) {
 
   CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
   CHECK(ws.connected());
+  CHECK(ws.service == Client::kWanPpp);  // mock default --wan-mode ppp
   LinkProperties lp;
   CHECK_RESULT(c.getLinkProperties(lp), Result::Ok);
   CHECK(lp.physicalLinkStatus == "Up" && lp.downstreamMaxBitRate == 87000000u);
@@ -346,8 +455,17 @@ static void testAgainstMock(const std::string& host, int port) {
   CHECK_RESULT(c.reboot(), Result::Ok);
   sleepMs(800);
   CHECK(c.getDeviceInfo(di) != Result::Ok);
-  sleepMs(2500);
-  CHECK_RESULT(c.getDeviceInfo(di), Result::Ok);
+  // Late in the reboot the mock answers 503 (--busy-secs); then it is back.
+  bool sawBusy = false;
+  Result last = Result::Unreachable;
+  for (int i = 0; i < 40 && last != Result::Ok; ++i) {
+    last = c.getDeviceInfo(di);
+    sawBusy = sawBusy || last == Result::Busy;
+    if (last != Result::Ok) sleepMs(100);
+  }
+  CHECK(sawBusy);
+  CHECK_RESULT(last, Result::Ok);
+  CHECK(di.uptimeSeconds <= 2);
   CHECK(di.uptimeSeconds <= 2);
 }
 
@@ -356,6 +474,7 @@ int main(int argc, char** argv) {
   testDigest();
   testXml();
   testHttp();
+  testWanServiceChoice();
   testRateMeter();
   testMood();
   testScale();
