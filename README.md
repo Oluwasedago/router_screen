@@ -21,7 +21,9 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 | Path | What |
 |---|---|
 | `simulator/index.html` | The whole UI and power logic as one HTML file. Open it in a browser. |
-| `firmware/` | ESP32-S3 firmware skeleton (PlatformIO). |
+| `firmware/` | ESP32-S3 firmware skeleton (PlatformIO). `firmware/lib/tr064/` is the router client. |
+| `tools/mock_router/` | Mock TR-064 router for tests without hardware. |
+| `tools/native/` | PC build of the client: `tr064probe` checks a real or mock router. |
 | `docs/` | Architecture, UI spec, hardware notes, router (TR-064) notes, verify-on-arrival checklist, roadmap. |
 | `CLAUDE.md` | Project guide for Claude Code: state, rules, next work. |
 | `media/` | Screenshots and a 30-second demo video. |
@@ -29,6 +31,14 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 ## Try the simulator
 
 Open `simulator/index.html` in any modern browser. The controls let you switch line types, simulate faults, knock on the wall, skip time and see the energy estimate. All data in it is made-up example data.
+
+## Run the tests (no hardware)
+
+```sh
+make test
+```
+
+Needs only `g++` (C++17) and `python3`. It runs the client's unit tests, the mock router's tests, and the client against the mock in every scenario.
 
 ## Hardware (planned)
 

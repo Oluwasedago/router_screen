@@ -1,0 +1,8 @@
+{
+  "name": "tr064",
+  "version": "0.1.0",
+  "description": "Small TR-064 (digest auth + SOAP) client for router_screen. Portable core, Arduino and POSIX transports.",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*"
+}
