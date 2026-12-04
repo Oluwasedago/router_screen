@@ -125,11 +125,13 @@ class Basics(MockTestCase):
         self.assertEqual(self.fault_code("DeviceInfo:1", "NoSuchAction"), 401)
 
     def test_guest_password_reset_disconnects_guests(self):
-        self.soap("WLANConfiguration:3", "SetSecurityKeys", [("NewKeyPassphrase", "new-guest-pass")])
-        self.assertEqual(self.soap("WLANConfiguration:3", "GetSecurityKeys")["NewKeyPassphrase"], "new-guest-pass")
+        guest = "WLANConfiguration:%d" % mr.GUEST_WLAN
+        self.assertEqual(self.soap(guest, "GetInfo")["NewSSID"], "Maple-Guest")
+        self.soap(guest, "SetSecurityKeys", [("NewKeyPassphrase", "new-guest-pass")])
+        self.assertEqual(self.soap(guest, "GetSecurityKeys")["NewKeyPassphrase"], "new-guest-pass")
         guests = [h for h in self.router.hosts if h["guest"]]
         self.assertTrue(guests and not any(h["active"] for h in guests))
-        self.assertEqual(self.fault_code("WLANConfiguration:3", "SetSecurityKeys", [("NewKeyPassphrase", "short")]), 402)
+        self.assertEqual(self.fault_code(guest, "SetSecurityKeys", [("NewKeyPassphrase", "short")]), 402)
 
     def test_bad_scenario_name(self):
         with self.assertRaises(urllib.error.HTTPError) as cm:
