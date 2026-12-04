@@ -15,13 +15,14 @@ Scenarios (switch with --scenario or GET /_mock/scenario?name=...):
   silent    router accepts connections but never replies
   rebooting connections dropped for --reboot-secs, then the router comes back
             with uptime 0 and counters reset; WAN takes a few seconds to sync.
-            For the last --busy-secs of the reboot it answers HTTP 503
-            (web server up, TR-064 not ready yet; expected, not verified)
+            For the last --busy-secs of the reboot it answers HTTP 404
+            (web server up, TR-064 not ready yet). A FRITZ!Box 5690 Pro did
+            this for ~5 s at the end of a ~72 s reboot (2026-12-04)
 
 WAN connection service (--wan-mode): a FRITZ!Box lists both WANPPPConnection:1
 and WANIPConnection:1. On PPPoE lines (typical for DSL) the PPP one is expected
-to carry the real state and the IP one to say "Unconfigured"; --wan-mode ip
-swaps them. Expected, not verified on a real router.
+to carry the real state; the unused one answers SOAP fault 401 (seen on a
+FRITZ!Box 5690 Pro without a line, 2026-12-04). --wan-mode ip swaps them.
 
 Control endpoints (no auth, mock only):
   GET /_mock/state                 JSON snapshot of the mock's state
@@ -41,7 +42,7 @@ from urllib.parse import parse_qs, urlparse
 
 SCENARIOS = ("normal", "slow", "wan_down", "silent", "rebooting")
 WAN_MODES = ("ppp", "ip")
-REALM = "F!Box SOAP-Auth"  # the realm AVM documents; harmless for a mock
+REALM = "HTTPS Access"  # the realm a FRITZ!Box 5690 Pro sends (seen 2026-12-04)
 NS = "urn:dslforum-org:service:"
 WRAP = 2 ** 32
 GUEST_WLAN = 4  # WLANConfiguration instance of the guest network (FRITZ!Box 5690 Pro)
@@ -168,7 +169,7 @@ class Router:
         return self.scenario not in ("wan_down", "rebooting") and now >= self.wan_up_at
 
     def reboot_phase(self, now):
-        """None when not rebooting, else "down" (no reply) or "busy" (HTTP 503)."""
+        """None when not rebooting, else "down" (no reply) or "busy" (HTTP 404)."""
         if self.scenario != "rebooting":
             return None
         return "busy" if now >= self.reboot_until - self.busy_secs else "down"
@@ -212,10 +213,9 @@ class Router:
 
         if service in ("WANPPPConnection:1", "WANIPConnection:1"):
             active = service == ("WANPPPConnection:1" if self.wan_mode == "ppp" else "WANIPConnection:1")
+            if not active and action in ("GetStatusInfo", "GetExternalIPAddress"):
+                raise SoapFault(401, "Invalid Action")  # like the real router
             if action == "GetStatusInfo":
-                if not active:
-                    return [("NewConnectionStatus", "Unconfigured"),
-                            ("NewLastConnectionError", "ERROR_NONE"), ("NewUptime", 0)]
                 st = self.wan_status(now)
                 return [("NewConnectionStatus", st),
                         ("NewLastConnectionError", "ERROR_NONE" if st != "Disconnected" else "ERROR_NO_CARRIER"),
@@ -428,7 +428,7 @@ class Handler(BaseHTTPRequestHandler):
             with r.lock:
                 phase = r.reboot_phase(time.monotonic())
             if phase == "busy":
-                self._send(503, "booting", "text/plain")
+                self._send(404, "not found", "text/plain")
             self.close_connection = True  # "down": drop without a reply
             return True
         if scn == "slow" and self.server.slow_delay:
@@ -530,7 +530,7 @@ def main():
     ap.add_argument("--line", choices=sorted(LINES), default="dsl")
     ap.add_argument("--reboot-secs", type=float, default=20.0)
     ap.add_argument("--wan-sync-secs", type=float, default=5.0)
-    ap.add_argument("--busy-secs", type=float, default=5.0, help="last part of a reboot answered with HTTP 503 (s)")
+    ap.add_argument("--busy-secs", type=float, default=5.0, help="last part of a reboot answered with HTTP 404 (s)")
     ap.add_argument("--wan-mode", choices=WAN_MODES, default="ppp", help="which WAN connection service carries the state")
     ap.add_argument("--slow-delay", type=float, default=0.8, help="reply delay in the slow scenario (s)")
     ap.add_argument("--silent-hold", type=float, default=30.0, help="how long a silent request is held open (s)")

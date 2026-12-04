@@ -28,7 +28,7 @@ SECRET_FIELDS = {"NewKeyPassphrase", "NewPreSharedKey", "NewWEPKey0", "NewWEPKey
 # (service, action, args) the firmware relies on. All read-only.
 CALLS = [
     ("DeviceInfo:1", "GetInfo", {}),
-    # A FRITZ!Box lists both; one is expected to say "Unconfigured" (see docs/router-tr064.md).
+    # A FRITZ!Box lists both; the unused one faults (401 on a 5690 Pro, see docs/router-tr064.md).
     ("WANPPPConnection:1", "GetStatusInfo", {}),
     ("WANPPPConnection:1", "GetExternalIPAddress", {}),
     ("WANIPConnection:1", "GetStatusInfo", {}),

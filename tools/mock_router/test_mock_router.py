@@ -108,7 +108,7 @@ class Basics(MockTestCase):
     def test_wan_connected_and_link(self):
         # Default --wan-mode ppp: the PPP service carries the state, the IP one is unused.
         self.assertEqual(self.soap("WANPPPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connected")
-        self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Unconfigured")
+        self.assertEqual(self.fault_code("WANIPConnection:1", "GetStatusInfo"), 401)  # as on the real router
         self.assertEqual(self.fault_code("WANIPConnection:1", "ForceTermination"), 501)
         link = self.soap("WANCommonInterfaceConfig:1", "GetCommonLinkProperties")
         self.assertEqual(link["NewPhysicalLinkStatus"], "Up")
@@ -192,7 +192,7 @@ class IpMode(MockTestCase):
 
     def test_ip_service_carries_state(self):
         self.assertEqual(self.soap("WANIPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Connected")
-        self.assertEqual(self.soap("WANPPPConnection:1", "GetStatusInfo")["NewConnectionStatus"], "Unconfigured")
+        self.assertEqual(self.fault_code("WANPPPConnection:1", "GetStatusInfo"), 401)
         self.assertTrue(self.soap("WANIPConnection:1", "GetExternalIPAddress")["NewExternalIPAddress"]
                         .startswith("203.0.113."))
 
@@ -200,14 +200,14 @@ class IpMode(MockTestCase):
 class BusyWhileBooting(MockTestCase):
     router_kwargs = dict(reboot_secs=1.0, busy_secs=0.5)
 
-    def test_503_late_in_reboot(self):
+    def test_404_late_in_reboot(self):
         self.scenario("rebooting")
         with self.assertRaises(Exception):  # first half: connection dropped
             self.soap("DeviceInfo:1", "GetInfo", timeout=1)
         time.sleep(0.6)
-        with self.assertRaises(urllib.error.HTTPError) as cm:  # second half: 503
+        with self.assertRaises(urllib.error.HTTPError) as cm:  # second half: 404, like the real router
             self.soap("DeviceInfo:1", "GetInfo", timeout=1)
-        self.assertEqual(cm.exception.code, 503)
+        self.assertEqual(cm.exception.code, 404)
         time.sleep(0.6)
         self.soap("DeviceInfo:1", "GetInfo")
 

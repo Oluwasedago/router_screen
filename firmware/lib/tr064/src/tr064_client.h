@@ -22,7 +22,7 @@ enum class Result {
   Fault,        // router replied with a SOAP fault; see lastFaultCode()
   BadResponse,  // reply could not be understood
   NoService,    // the router does not offer this service
-  Busy,         // HTTP 503: router is up but TR-064 is not ready (booting)
+  Busy,         // router is up but TR-064 is not ready yet (booting): 404 or 503
 };
 
 const char* resultName(Result r);
@@ -77,7 +77,8 @@ class Client {
   // A FRITZ!Box lists both WANPPPConnection and WANIPConnection; which one
   // carries the real state depends on the line (PPPoE on most DSL). Tries PPP
   // first, then IP, prefers the one that says Connected and remembers it for
-  // getExternalIp() and reconnect(). Expected behaviour, not verified.
+  // getExternalIp() and reconnect(). The unused one may fault (seen on a 5690
+  // Pro without a line: IP answers fault 401) or say "Unconfigured".
   Result getWanStatus(WanStatus& out);
   Result getExternalIp(std::string& out);
   Result getLinkProperties(LinkProperties& out);

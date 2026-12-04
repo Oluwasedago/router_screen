@@ -27,7 +27,7 @@ So every service the firmware uses is offered.
 - **16 of 18 read calls OK.**
 - `DeviceInfo:1 GetInfo`: model `FRITZ!Box 5690 Pro`, `NewSoftwareVersion` `279.08.03`, `NewUpTime` in seconds.
 - `WANPPPConnection:1`: `GetStatusInfo` answers (`Disconnected`, `ERROR_NONE`, no line yet); `GetExternalIPAddress` answers with an empty address.
-- `WANIPConnection:1`: **both calls fail with SOAP fault 401 (Invalid Action)**, not `Unconfigured` as the mock does. With the default DSL/PPP setup this service is not usable. The client's PPP-first order is right; it must treat fault 401 on the IP service as "not this one". Re-check once the real line is set up.
+- `WANIPConnection:1`: **both calls fail with SOAP fault 401 (Invalid Action)**. The mock now does the same. With the default DSL/PPP setup this service is not usable. The client's PPP-first order is right; it must treat fault 401 on the IP service as "not this one". Re-check once the real line is set up.
 - `WANCommonInterfaceConfig:1`: `GetCommonLinkProperties` gives `NewWANAccessType` `DSL`, `NewPhysicalLinkStatus` `Down`, and also AVM extras `NewX_AVM-DE_DownstreamCurrentUtilization` / `Upstream...` (20 comma-separated samples) and `...CurrentMaxSpeed`. `GetTotalBytesReceived/Sent` answer (0, no line).
 - `Hosts:1`: both calls work, and also **without a login** (the router answers them anonymously).
 - **WLANConfiguration instances:**
@@ -43,7 +43,20 @@ So every service the firmware uses is offered.
 - `GetSecurityKeys` works on all four as `screen-user`, **including the guest key** (`NewKeyPassphrase`; `NewPreSharedKey` is the 64-hex-digit PSK). `GetInfo` also reports `NewMinCharsPSK/NewMaxCharsPSK` = 64 and `NewAllowedCharsSSID`.
 - Auth: HTTP digest, `realm="HTTPS Access"`, MD5, qop=auth, as expected. Failed logins are listed in the router's event log as "Login by an app with unknown login name" even when the user exists.
 
-Not tried yet: `SetSecurityKeys` on the guest network, `ForceTermination`, `Reboot`, the 503 window while booting, and anything with a live internet line (byte counters, external address, PPP vs IP on the final line).
+### Write tests (2026-12-04, as `screen-user`, router not yet live)
+- **Guest key reset works**: `SetSecurityKeys` on WLANConfiguration 4 answered in 0.2 s; `GetSecurityKeys` returned the new key 2 s later. The original key was then restored and checked.
+- **Reboot works** (`DeviceConfig:1 Reboot`, answered in 0.2 s). Timeline seen by polling `tr64desc.xml` every 0.5 s:
+
+  | Time after Reboot | What the router did |
+  |---|---|
+  | 0–4.5 s | still answering, then SOAP calls start to fail |
+  | ~7–66 s | no reply at all (timeouts; the Ethernet link drops) |
+  | ~66–72 s | web server up, **`tr64desc.xml` answers HTTP 404** (TR-064 not ready) |
+  | 72 s | TR-064 back, `NewUpTime` restarted (21 s) |
+
+  So "booting" shows up as **404, not 503**. The client maps 404/503 on `tr64desc.xml` to `Result::Busy`. A 404 on a known control URL also gives `Busy` and makes the client re-read `tr64desc.xml` on the next call. The screen's 3-minute "rebooting" hold covers the ~72 s comfortably.
+
+Not tried yet: `ForceTermination`, and anything with a live internet line (byte counters, external address, PPP vs IP on the final line).
 
 ## Setup
 1. In the router's home-network settings, allow access for applications (TR-064).
@@ -63,14 +76,13 @@ It lists every service, runs each read call above (never reconnect, reboot or pa
 - **Counters are 32 bit and wrap** (every ~6 min at 87 Mbit/s full load, ~34 s at 1 Gbit/s). The firmware differences samples and handles one wrap (`model::RateMeter`). Larger 64-bit counters may exist as AVM extensions; worth checking in the probe output.
 - **Which WLANConfiguration instance is the guest network** depends on the model. On the 5690 Pro it is 4 (seen, see above). Other models: the probe prints the SSID of each.
 - **WAN connection service**: both PPP and IP services are listed. On the 5690 Pro without a line, PPP answers and IP returns fault 401 (seen). Which one reports `Connected` on the final line is still to check. The client tries PPP first, prefers whichever says `Connected`, and uses that one for the external address and reconnect.
-- **Busy while booting**: late in a reboot the router may answer HTTP 503 before TR-064 is ready. The client reports this as `Result::Busy` (screen: still rebooting), separate from no answer at all.
+- **Busy while booting**: seen on the 5690 Pro as HTTP 404 on `tr64desc.xml` for ~5 s before TR-064 is back (see the write tests above); 503 is handled the same way. The client reports this as `Result::Busy` (screen: still rebooting), separate from no answer at all.
 - **Rebooting** is detected from `NewUpTime` going down, plus the screen's own reboot command.
 - **Auth**: HTTP digest (MD5, qop=auth). A nonce may expire at any time; the client then retries once with the fresh challenge.
 
 ## Open questions
-- Whether the guest password can be **reset** over TR-064 as `screen-user` (reading it works on the 5690 Pro).
 - Whether byte-rate fields are available, or counters must be sampled and differenced (the firmware assumes the latter). The cloud PR #1 notes cite AVM's documentation saying the online-monitor `_bps` fields are really bytes/s; not checked here.
 - Which service the 5690 Pro reports as connected (PPP or IP) depends on the line it ends up on.
 
 ## Mock router
-`tools/mock_router/mock_router.py` implements the same names with made-up data and five scenarios (normal, slow, WAN down, silent, rebooting, with HTTP 503 for the last `--busy-secs` of a reboot). `--wan-mode ppp|ip` picks which connection service carries the state. It mirrors these expectations; it is not evidence that a real router behaves the same.
+`tools/mock_router/mock_router.py` implements the same names with made-up data and five scenarios (normal, slow, WAN down, silent, rebooting, with HTTP 404 for the last `--busy-secs` of a reboot, as the real router did). It uses the real router's digest realm (`HTTPS Access`), and the unused WAN service faults with 401 like the real one. `--wan-mode ppp|ip` picks which connection service carries the state. It mirrors these expectations; it is not evidence that a real router behaves the same.

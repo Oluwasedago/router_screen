@@ -198,6 +198,29 @@ static void testWanServiceChoice() {
     CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
     CHECK(ws.connectionStatus == "Disconnected" && ws.service == Client::kWanPpp);
   }
+  {  // As seen on a 5690 Pro: the unused service answers SOAP fault 401.
+    const std::string fault401 =
+        "<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>401</errorCode>"
+        "<errorDescription>Invalid Action</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>";
+    FakeRouter f;
+    f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    f.replies["/ppp#GetStatusInfo"] = {200, fakeStatus("Disconnected")};
+    f.replies["/ip#GetStatusInfo"] = {500, fault401};
+    Client c(f, "u", "p");
+    WanStatus ws;
+    CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+    CHECK(ws.connectionStatus == "Disconnected" && ws.service == Client::kWanPpp);
+    // IP line instead: PPP faults, IP is connected; reconnect goes to IP even
+    // when it is the first call.
+    FakeRouter g;
+    g.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
+    g.replies["/ppp#GetStatusInfo"] = {500, fault401};
+    g.replies["/ip#GetStatusInfo"] = {200, fakeStatus("Connected")};
+    g.replies["/ip#ForceTermination"] = {200, ok};
+    Client d(g, "u", "p");
+    CHECK_RESULT(d.reconnect(), Result::Ok);
+    CHECK(g.calls.back() == "/ip#ForceTermination");
+  }
   {  // Router without PPP service: IP only.
     FakeRouter f;
     f.replies["/tr64desc.xml"] = {200, fakeDesc(false)};
@@ -215,15 +238,24 @@ static void testWanServiceChoice() {
     CHECK_RESULT(c.getWanStatus(ws), Result::Unreachable);
     CHECK(f.calls.back() == "/ppp#GetStatusInfo");
   }
-  {  // 503 while booting, on discovery and on a call.
+  {  // Booting: 404 (seen on a real 5690 Pro) or 503, on discovery and on calls.
     FakeRouter f;
-    f.replies["/tr64desc.xml"] = {503, "booting"};
+    f.replies["/tr64desc.xml"] = {404, "not found"};
     Client c(f, "u", "p");
+    CHECK_RESULT(c.discover(), Result::Busy);
+    f.replies["/tr64desc.xml"] = {503, "booting"};
     CHECK_RESULT(c.discover(), Result::Busy);
     f.replies["/tr64desc.xml"] = {200, fakeDesc(true)};
     f.replies["/ppp#GetStatusInfo"] = {503, "booting"};
     WanStatus ws;
     CHECK_RESULT(c.getWanStatus(ws), Result::Busy);
+    // A 404 on a known control URL forgets the services; the next call rediscovers.
+    f.replies["/ppp#GetStatusInfo"] = {404, "not found"};
+    CHECK_RESULT(c.getWanStatus(ws), Result::Busy);
+    CHECK(!c.hasService(Client::kWanPpp));
+    f.replies["/ppp#GetStatusInfo"] = {200, fakeStatus("Connected")};
+    CHECK_RESULT(c.getWanStatus(ws), Result::Ok);
+    CHECK(f.calls[f.calls.size() - 2] == "/tr64desc.xml");
   }
 }
 
@@ -457,7 +489,7 @@ static void testAgainstMock(const std::string& host, int port) {
   CHECK_RESULT(c.reboot(), Result::Ok);
   sleepMs(800);
   CHECK(c.getDeviceInfo(di) != Result::Ok);
-  // Late in the reboot the mock answers 503 (--busy-secs); then it is back.
+  // Late in the reboot the mock answers 404 (--busy-secs), like the real router; then it is back.
   bool sawBusy = false;
   Result last = Result::Unreachable;
   for (int i = 0; i < 40 && last != Result::Ok; ++i) {

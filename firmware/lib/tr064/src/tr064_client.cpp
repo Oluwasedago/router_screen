@@ -92,7 +92,9 @@ Result Client::discover() {
   HttpResponse resp;
   const Result r = fromTransport(transport_.send(req, resp));
   if (r != Result::Ok) return r;
-  if (resp.status == 503) return Result::Busy;
+  // A FRITZ!Box 5690 Pro answered 404 here for ~5 s late in a reboot (seen
+  // 2026-12-04); 503 is the generic "not ready" answer. Both mean booting.
+  if (resp.status == 404 || resp.status == 503) return Result::Busy;
   if (resp.status != 200) return Result::BadResponse;
 
   controlUrls_.clear();
@@ -155,6 +157,13 @@ Result Client::call(const std::string& serviceType, const std::string& action, c
   if (r != Result::Ok) return r;
   if (resp.status == 401) return Result::AuthFailed;
   if (resp.status == 503) return Result::Busy;
+  if (resp.status == 404) {
+    // A control URL that worked before is gone: booting or new firmware.
+    // Forget the services so the next call reads tr64desc.xml again.
+    controlUrls_.clear();
+    wanService_.clear();
+    return Result::Busy;
+  }
 
   if (resp.status == 500) {
     std::string code;
@@ -185,8 +194,9 @@ Result Client::getDeviceInfo(DeviceInfo& o) {
 
 const std::string& Client::wanService() {
   if (wanService_.empty()) {
-    if (controlUrls_.empty()) discover();
-    wanService_ = hasService(kWanPpp) ? kWanPpp : kWanIp;
+    WanStatus ignored;
+    getWanStatus(ignored);  // picks the service that answers, if any
+    if (wanService_.empty()) wanService_ = hasService(kWanPpp) ? kWanPpp : kWanIp;
   }
   return wanService_;
 }
@@ -200,6 +210,8 @@ Result Client::getWanStatus(WanStatus& o) {
     if (r == Result::NoService) continue;
     if (r != Result::Ok) {
       // A network-level failure will not get better on the other service.
+      // A fault (the 5690 Pro answers 401 "Invalid Action" on the unused
+      // service) or a missing right just means "try the other one".
       if (r != Result::Fault && r != Result::AuthFailed) return r;
       if (!have) chosen = r;
       continue;
