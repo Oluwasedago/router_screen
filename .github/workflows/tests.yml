@@ -13,3 +13,19 @@ jobs:
           python-version: "3.12"
       - name: Unit, mock router and integration tests (no hardware)
         run: make test
+
+  esp32s3-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Compile the tr064 library example for the ESP32-S3 (no flashing)
+        run: >
+          pio ci firmware/lib/tr064/examples/basic/basic.ino
+          --lib firmware/lib/tr064
+          --board esp32-s3-devkitc-1
+          --project-option "framework=arduino"
