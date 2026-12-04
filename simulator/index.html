@@ -692,7 +692,7 @@ const now=new Date();
 const DATE_T=now.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
 const S={page:'home',sub:null,scn:'ok',line:'DSL',since:0,
   brightness:80,dimLevel:15,dimAfter:30,offAfter:120,nightLevel:8,nightStart:1320,nightEnd:390,
-  autoDim:true,clockSaver:true,dark:false,nightOn:true,wakeMotion:true,wakeAlert:true,chime:true,smileys:true,guest:true,ssid:'HomeNet',gssid:'HomeNet-Guest',gpw:'Maple-Harbor-4821',gcount:2,speedAuto:true,plan:[100,40],devPage:0,
+  autoDim:true,clockSaver:true,dark:false,nightOn:true,wakeMotion:true,wakeAlert:true,chime:true,smileys:true,guest:true,ssid:'Alabi-Oyo Zone',gssid:'Ejigbo Lounge',gpw:'Yam-Festival-4821',gcount:2,speedAuto:true,plan:[100,40],devPage:0,
   idle:0,clock:now.getHours()*60+now.getMinutes(),warp:5,touches:20};
 let pending=null, prevP='active', prevScn='ok', swallow=false, pollAcc=0, holdT=null, toastT=null;
 const BASE={DSL:[87,37],Fibre500:[500,250],Fibre:[940,470]};
@@ -704,7 +704,7 @@ function scaleBase(dir){const i=dir==='dn'?0:1; return S.speedAuto?Math.max(BASE
 function scaleTop(dir){const b=scaleBase(dir); for(let i=0;i<CKEYS.length;i++){if(CKEYS[i]>=b)return CKEYS[i]} return CKEYS[CKEYS.length-1]}
 function marksFor(dir){return CEIL[scaleTop(dir)]}
 const DN_OPT=[50,100,250,500,1000,2000], UP_OPT=[10,40,100,250,500,1000];
-const WA=['Maple','River','Cedar','Amber','Coral','Pine','Falcon','Otter'], WB=['Window','Garden','Harbor','Meadow','Lantern','Orchard'];
+const WA=['Yam','Iroko','Amala','Agbado','Adire','Gbedu','Ofada','Akara'], WB=['Festival','Lounge','Zone','Market','Compound','Square'];
 function wifiQR(ssid,pw){
   const esc=v=>v.replace(/([\\;,:"])/g,'\\$1');
   const q=qrcode(0,'M'); q.addData('WIFI:T:WPA;S:'+esc(ssid)+';P:'+esc(pw)+';;'); q.make();
