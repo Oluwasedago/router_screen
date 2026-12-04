@@ -44,6 +44,7 @@ WAN_MODES = ("ppp", "ip")
 REALM = "F!Box SOAP-Auth"  # the realm AVM documents; harmless for a mock
 NS = "urn:dslforum-org:service:"
 WRAP = 2 ** 32
+GUEST_WLAN = 4  # WLANConfiguration instance of the guest network (FRITZ!Box 5690 Pro)
 
 # Line rates in bit/s, matching the simulator's BASE table (Mbit/s).
 LINES = {
@@ -107,10 +108,13 @@ class Router:
         self.busy_secs = busy_secs
         self.scenario = "normal"
         self.ext_ip_n = 1
+        # Same layout as a FRITZ!Box 5690 Pro (probe, 2026-12-04): one main
+        # network on three bands, then the guest network as instance 4.
         self.wlan = {
             1: {"ssid": "Maple-Window", "enable": True, "channel": 6, "key": "example-key-24"},
             2: {"ssid": "Maple-Window", "enable": True, "channel": 36, "key": "example-key-5"},
-            3: {"ssid": "Maple-Guest", "enable": True, "channel": 6, "key": "guest-example-1"},
+            3: {"ssid": "Maple-Window", "enable": True, "channel": 5, "key": "example-key-6"},
+            GUEST_WLAN: {"ssid": "Maple-Guest", "enable": True, "channel": 6, "key": "guest-example-1"},
         }
         self.hosts = [dict(name=n, iface=i, active=a, guest=g) for n, i, a, g in DEVICES]
         self._boot(time.monotonic(), counters=counter_start)
@@ -272,7 +276,7 @@ class Router:
                 if not 8 <= len(key_) <= 63:
                     raise SoapFault(402, "Invalid Args")
                 w["key"] = key_
-                if n == 3:  # guest network: every guest has to rejoin
+                if n == GUEST_WLAN:  # guest network: every guest has to rejoin
                     for h in self.hosts:
                         if h["guest"]:
                             h["active"] = False
@@ -301,6 +305,7 @@ SERVICES = [
     ("WLANConfiguration:1", "/upnp/control/wlanconfig1", "lan"),
     ("WLANConfiguration:2", "/upnp/control/wlanconfig2", "lan"),
     ("WLANConfiguration:3", "/upnp/control/wlanconfig3", "lan"),
+    ("WLANConfiguration:4", "/upnp/control/wlanconfig4", "lan"),
     ("WANCommonInterfaceConfig:1", "/upnp/control/wancommonifconfig1", "wan"),
     ("WANPPPConnection:1", "/upnp/control/wanpppconn1", "wanconn"),
     ("WANIPConnection:1", "/upnp/control/wanipconnection1", "wanconn"),

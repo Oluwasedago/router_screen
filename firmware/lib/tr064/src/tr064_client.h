@@ -86,7 +86,7 @@ class Client {
   Result getHostCount(int& out);
   Result getHost(int index, HostEntry& out);
   // n is the WLANConfiguration instance (1, 2, 3...). Which one is the guest
-  // network depends on the router model: check its tr64desc.xml.
+  // network depends on the router model: see kGuestWlan.
   Result getWlanInfo(int n, WlanInfo& out);
   Result getWlanPassphrase(int n, std::string& out);
   Result setWlanPassphrase(int n, const std::string& passphrase);
@@ -95,6 +95,11 @@ class Client {
 
   int lastFaultCode() const { return faultCode_; }
   const std::string& lastFaultText() const { return faultText_; }
+
+  // Guest network instance on a FRITZ!Box 5690 Pro (FRITZ!OS 8.03), seen in a
+  // probe on 2026-12-04: 1 = 2.4 GHz, 2 = 5 GHz, 3 = 6 GHz, 4 = guest.
+  // Other models may differ: run tools/router_probe.py and check the SSIDs.
+  static constexpr int kGuestWlan = 4;
 
   static const char* const kDeviceInfo;
   static const char* const kDeviceConfig;

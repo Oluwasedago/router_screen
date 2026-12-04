@@ -421,11 +421,13 @@ static void testAgainstMock(const std::string& host, int port) {
   CHECK(c.lastFaultCode() == 713);
 
   WlanInfo wi;
-  CHECK_RESULT(c.getWlanInfo(3, wi), Result::Ok);
+  CHECK_RESULT(c.getWlanInfo(Client::kGuestWlan, wi), Result::Ok);
   CHECK(wi.ssid == "Maple-Guest" && wi.enabled);
-  CHECK_RESULT(c.setWlanPassphrase(3, "new-guest-pass"), Result::Ok);
+  CHECK_RESULT(c.getWlanInfo(3, wi), Result::Ok);  // 6 GHz band of the main network
+  CHECK(wi.ssid == "Maple-Window");
+  CHECK_RESULT(c.setWlanPassphrase(Client::kGuestWlan, "new-guest-pass"), Result::Ok);
   std::string key;
-  CHECK_RESULT(c.getWlanPassphrase(3, key), Result::Ok);
+  CHECK_RESULT(c.getWlanPassphrase(Client::kGuestWlan, key), Result::Ok);
   CHECK_EQ_STR(key, "new-guest-pass");
   CHECK_RESULT(c.getWlanInfo(9, wi), Result::NoService);
 
