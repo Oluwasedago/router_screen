@@ -1,0 +1,33 @@
+// LVGL 9 configuration for router_screen (only what differs from the defaults).
+#ifndef LV_CONF_H
+#define LV_CONF_H  // LVGL checks this name to confirm the file was found
+
+#define LV_COLOR_DEPTH 16
+
+// Use the C library heap (internal RAM, then PSRAM via the ESP32 allocator).
+#define LV_USE_STDLIB_MALLOC LV_STDLIB_CLIB
+#define LV_USE_STDLIB_STRING LV_STDLIB_CLIB
+#define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
+
+#define LV_DEF_REFR_PERIOD 20  // ms
+#define LV_DPI_DEF 165         // 3.5" 480x320
+
+#define LV_USE_LOG 0
+#define LV_USE_ASSERT_NULL 1
+#define LV_USE_ASSERT_MALLOC 1
+
+// Fonts used by the UI (Montserrat stands in for the simulator's fonts).
+#define LV_FONT_MONTSERRAT_10 1
+#define LV_FONT_MONTSERRAT_12 1
+#define LV_FONT_MONTSERRAT_14 1
+#define LV_FONT_MONTSERRAT_16 1
+#define LV_FONT_MONTSERRAT_18 1
+#define LV_FONT_MONTSERRAT_36 1
+#define LV_FONT_DEFAULT &lv_font_montserrat_14
+
+// Widgets in use; the rest stay at their defaults.
+#define LV_USE_ARC 1
+#define LV_USE_LABEL 1
+#define LV_USE_BUTTON 1
+
+#endif  // LV_CONF_H
