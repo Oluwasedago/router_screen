@@ -1,0 +1,8 @@
+{
+  "name": "tr064",
+  "version": "0.1.0",
+  "description": "Small TR-064 client (digest auth + SOAP) for router_screen. Portable C++17 core; Arduino transport for the ESP32.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": { "flags": "-std=gnu++17" }
+}

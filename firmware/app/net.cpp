@@ -1,0 +1,561 @@
+#include "net.h"
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <WiFiUdp.h>
+#include <lwip/ip_addr.h>
+#include <ping/ping_sock.h>
+#include <time.h>
+
+#include <algorithm>
+
+#include "model.h"
+#include "config.h"
+#include "tr064_transport_arduino.h"
+
+namespace net {
+namespace {
+
+// Time zone: Germany (the FRITZ!Box setup is German). Assumption; change if needed.
+constexpr const char* kTz = "CET-1CEST,M3.5.0,M10.5.0/3";
+constexpr uint32_t kPollMs = 2000;
+constexpr uint32_t kChecksEveryMs = 10000, kBlocksEveryMs = 120000;
+constexpr uint32_t kLinkEveryMs = 30000, kHostsEveryMs = 30000, kWlanEveryMs = 15000, kGuestPwEveryMs = 60000;
+
+struct Req {
+  Action a;
+  char arg[64];
+};
+
+SemaphoreHandle_t g_mu;
+QueueHandle_t g_q;
+Snapshot g_snap;  // guarded by g_mu
+
+tr064::ArduinoTransport g_transport(ROUTER_HOST, 49000, 3000);
+tr064::Client* g_client = nullptr;
+model::RateMeter g_rxMeter, g_txMeter;
+bool g_onlineRateOk = true;  // cleared if the router lacks X_AVM-DE_GetOnlineMonitor
+
+template <typename F>
+void edit(F f) {
+  xSemaphoreTake(g_mu, portMAX_DELAY);
+  f(g_snap);
+  ++g_snap.version;
+  xSemaphoreGive(g_mu);
+}
+
+void toast(const std::string& t) {
+  edit([&](Snapshot& s) {
+    s.toast = t;
+    ++s.toastVersion;
+  });
+}
+
+bool down(tr064::Result r) {
+  return r == tr064::Result::Unreachable || r == tr064::Result::Timeout || r == tr064::Result::Busy;
+}
+
+// One slow or lost answer is not an outage (a weak screen link drops single
+// requests). The router counts as silent after 3 failures in a row (~10 s).
+constexpr int kDownAfter = 3;
+int g_failsInRow = 0;
+uint32_t g_offSince = 0, g_lastBegin = 0;  // Wi-Fi rejoin watchdog (pollTask)
+
+void markResult(tr064::Result r) {
+  if (r == tr064::Result::Ok) g_failsInRow = 0;
+  else if (down(r)) ++g_failsInRow;
+  edit([&](Snapshot& s) {
+    s.lastResult = r;
+    s.authFailed = r == tr064::Result::AuthFailed;
+    if (r == tr064::Result::Ok) {
+      s.routerReachable = true;
+      s.everReached = true;
+      s.lastOkMs = millis();
+    } else if (r == tr064::Result::AuthFailed || (down(r) && g_failsInRow >= kDownAfter)) {
+      s.routerReachable = false;
+    }
+  });
+}
+
+// ---- Internet checks: ping and DNS ----
+// Ping: 3 echoes to 1.1.1.1, then 8.8.8.8 if none came back; median time.
+// DNS: one A query sent straight to the DNS server the router handed out, for
+// a rotating list of names. lwip's own resolver caches answers, which would
+// hide a broken DNS; a raw query does not.
+TaskHandle_t g_checksTask = nullptr;
+
+struct PingRun {
+  SemaphoreHandle_t done;
+  uint32_t times[8];
+  int n;
+};
+
+int pingMedianMs(const char* target) {
+  PingRun run{xSemaphoreCreateBinary(), {}, 0};
+  esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+  ipaddr_aton(target, &cfg.target_addr);
+  cfg.count = 3;
+  cfg.interval_ms = 250;
+  cfg.timeout_ms = 1500;
+  cfg.task_stack_size = 3072;
+  esp_ping_callbacks_t cbs = {};
+  cbs.cb_args = &run;
+  cbs.on_ping_success = [](esp_ping_handle_t h, void* a) {
+    auto* r = static_cast<PingRun*>(a);
+    uint32_t ms = 0;
+    esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &ms, sizeof ms);
+    if (r->n < 8) r->times[r->n++] = ms;
+  };
+  cbs.on_ping_end = [](esp_ping_handle_t, void* a) { xSemaphoreGive(static_cast<PingRun*>(a)->done); };
+  esp_ping_handle_t h = nullptr;
+  int result = -1;
+  if (esp_ping_new_session(&cfg, &cbs, &h) == ESP_OK) {
+    esp_ping_start(h);
+    xSemaphoreTake(run.done, pdMS_TO_TICKS(8000));
+    esp_ping_stop(h);
+    esp_ping_delete_session(h);
+    if (run.n) {
+      std::sort(run.times, run.times + run.n);
+      result = static_cast<int>(run.times[run.n / 2]);
+    }
+  }
+  vSemaphoreDelete(run.done);
+  return result;
+}
+
+// Returns the answer time in ms, or -1 if no usable answer within 2 s.
+int dnsQueryMs(IPAddress server, const char* name) {
+  uint8_t q[300];
+  const uint16_t id = static_cast<uint16_t>(esp_random());
+  size_t n = 0;
+  const uint8_t head[12] = {static_cast<uint8_t>(id >> 8), static_cast<uint8_t>(id), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0};
+  memcpy(q, head, 12);
+  n = 12;
+  for (const char* p = name; *p;) {  // QNAME as length-prefixed labels
+    const char* dot = strchr(p, '.');
+    const size_t len = dot ? static_cast<size_t>(dot - p) : strlen(p);
+    if (len == 0 || len > 63 || n + len + 6 > sizeof q) return -1;
+    q[n++] = static_cast<uint8_t>(len);
+    memcpy(q + n, p, len);
+    n += len;
+    p += len + (dot ? 1 : 0);
+  }
+  const uint8_t tail[5] = {0, 0, 1, 0, 1};  // root, QTYPE A, QCLASS IN
+  memcpy(q + n, tail, 5);
+  n += 5;
+
+  WiFiUDP udp;
+  if (!udp.begin(0)) return -1;
+  const uint32_t t0 = millis();
+  int ms = -1;
+  if (udp.beginPacket(server, 53) && udp.write(q, n) == n && udp.endPacket()) {
+    while (millis() - t0 < 2000) {
+      if (udp.parsePacket() >= 12) {
+        uint8_t r[12];
+        udp.read(r, 12);
+        const bool mine = r[0] == (id >> 8) && r[1] == (id & 0xFF) && (r[2] & 0x80);
+        const int rcode = r[3] & 0x0F, answers = (r[6] << 8) | r[7];
+        if (mine) {
+          if (rcode == 0 && answers > 0) ms = static_cast<int>(millis() - t0);
+          break;
+        }
+      }
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+  }
+  udp.stop();
+  return ms;
+}
+
+void checksTask(void*) {
+  static const char* const kNames[] = {"www.google.com", "www.wikipedia.org", "www.cloudflare.com",
+                                       "www.apple.com",  "www.microsoft.com", "www.amazon.de"};
+  unsigned next = 0;
+  for (;;) {
+    if (WiFi.isConnected()) {
+      int ping = pingMedianMs("1.1.1.1");
+      if (ping < 0) ping = pingMedianMs("8.8.8.8");
+      IPAddress dns = WiFi.dnsIP(0);
+      if (dns == IPAddress(0, 0, 0, 0)) dns = WiFi.gatewayIP();
+      int dnsMs = dnsQueryMs(dns, kNames[next++ % 6]);
+      if (dnsMs < 0) dnsMs = dnsQueryMs(dns, kNames[next++ % 6]);  // one retry with another name
+      edit([&](Snapshot& s) {
+        s.checksRun = true;
+        s.internetOk = ping >= 0;
+        s.pingMs = ping;
+        s.dnsOk = dnsMs >= 0;
+        s.dnsMs = dnsMs;
+        s.checksAtMs = millis();
+      });
+    }
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kChecksEveryMs));  // checkNow() wakes it early
+  }
+}
+
+void runAction(const Req& q) {
+  tr064::Client& c = *g_client;
+  tr064::Result r = tr064::Result::Ok;
+  switch (q.a) {
+    case Action::Reconnect:
+      r = c.reconnect();
+      toast(r == tr064::Result::Ok ? "Reconnect sent to the router."
+                                   : std::string("Reconnect failed: ") + tr064::resultName(r));
+      break;
+    case Action::Reboot:
+      r = c.reboot();
+      if (r == tr064::Result::Ok) {
+        edit([](Snapshot& s) {
+          s.rebooting = true;
+          s.rebootSentMs = millis();
+        });
+        c.reset();
+        g_rxMeter.reset();
+        g_txMeter.reset();
+        toast("Reboot sent. The router takes about 72 s.");
+      } else {
+        toast(std::string("Reboot failed: ") + tr064::resultName(r));
+      }
+      break;
+    case Action::GuestToggle: {
+      tr064::WlanInfo w;
+      r = c.getWlanInfo(tr064::Client::kGuestWlan, w);
+      if (r == tr064::Result::Ok) {
+        tr064::Args in{{"NewEnable", w.enabled ? "0" : "1"}}, out;
+        r = c.call(tr064::Client::wlanService(tr064::Client::kGuestWlan), "SetEnable", in, out);
+        if (r == tr064::Result::Ok) {
+          tr064::WlanInfo after;
+          if (c.getWlanInfo(tr064::Client::kGuestWlan, after) == tr064::Result::Ok)
+            edit([&](Snapshot& s) {
+              s.wlan[tr064::Client::kGuestWlan - 1] = after;
+              s.haveWlan[tr064::Client::kGuestWlan - 1] = true;
+            });
+          toast(w.enabled ? "Guest Wi-Fi turned off." : "Guest Wi-Fi turned on.");
+          break;
+        }
+      }
+      toast(std::string("Guest Wi-Fi change failed: ") + tr064::resultName(r));
+      break;
+    }
+    case Action::GuestNewPassword:
+      r = c.setWlanPassphrase(tr064::Client::kGuestWlan, q.arg);
+      if (r == tr064::Result::Ok) {
+        std::string pw;
+        if (c.getWlanPassphrase(tr064::Client::kGuestWlan, pw) == tr064::Result::Ok)
+          edit([&](Snapshot& s) {
+            s.guestPw = pw;
+            s.haveGuestPw = true;
+          });
+        toast("New guest password set. Guests must rejoin.");
+      } else {
+        toast(std::string("Password change failed: ") + tr064::resultName(r));
+      }
+      break;
+    case Action::Block:
+    case Action::Unblock: {
+      const bool block = q.a == Action::Block;
+      r = c.setWanBlocked(q.arg, block);
+      bool now = !block;
+      if (r == tr064::Result::Ok && c.getWanBlocked(q.arg, now) == tr064::Result::Ok && now == block) {
+        const std::string ip = q.arg;
+        edit([&](Snapshot& s) {
+          auto& v = s.blockedIps;
+          v.erase(std::remove(v.begin(), v.end(), ip), v.end());
+          if (block) v.push_back(ip);
+        });
+        toast(block ? "Internet blocked for this device." : "Internet allowed again for this device.");
+      } else {
+        toast(std::string(block ? "Block failed: " : "Unblock failed: ") +
+              (r == tr064::Result::Ok ? "router did not confirm" : tr064::resultName(r)));
+      }
+      break;
+    }
+    case Action::Refresh: break;
+  }
+  if (r != tr064::Result::Ok) markResult(r);
+}
+
+void pollTask(void*) {
+  uint32_t lastLink = 0, lastHosts = 0, lastWlan = 0, lastGuestPw = 0, lastBlocks = 0;
+  uint32_t prevUptime = 0;
+  bool first = true;
+  for (;;) {
+    const uint32_t t0 = millis();
+    const bool wifi = WiFi.isConnected();
+    edit([&](Snapshot& s) {
+      s.wifiUp = wifi;
+      s.rssi = wifi ? WiFi.RSSI() : 0;
+      s.ip = wifi ? WiFi.localIP().toString().c_str() : "";
+      s.timeValid = time(nullptr) > 1700000000;  // after Nov 2023: NTP has set the clock
+      if (wifi) s.lastRssi = s.rssi;
+      if (!wifi) s.routerReachable = false;
+    });
+    if (!wifi) {
+      // The stack's own auto-reconnect can give up (seen when the repeater
+      // restarted). Off Wi-Fi for 20 s: start a fresh join, which also scans
+      // and picks the strongest access point again.
+      const uint32_t now = millis();
+      if (!g_offSince) g_offSince = now;
+      if (now - g_offSince > 20000 && now - g_lastBegin > 20000) {
+        Serial.println("wifi: still off after 20 s, joining again");
+        g_lastBegin = now;
+        WiFi.disconnect(false, false);
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      }
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    g_offSince = 0;
+    // Stuck on a far access point? After 2 min below -80 dBm, reconnect so the
+    // strongest one (router or repeater) is picked again. At most every 10 min.
+    {
+      static uint32_t weakSince = 0, lastRoam = 0;
+      const int rssi = WiFi.RSSI();
+      const uint32_t now = millis();
+      if (rssi < -80) {
+        if (!weakSince) weakSince = now;
+        if (now - weakSince > 120000 && (!lastRoam || now - lastRoam > 600000)) {
+          Serial.printf("wifi: weak (%d dBm) for 2 min, reconnecting to the strongest access point\n", rssi);
+          lastRoam = now;
+          weakSince = 0;
+          WiFi.disconnect(false, false);
+          WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+          vTaskDelay(pdMS_TO_TICKS(1000));
+          continue;
+        }
+      } else {
+        weakSince = 0;
+      }
+    }
+
+    Req q;
+    while (xQueueReceive(g_q, &q, 0) == pdTRUE) runAction(q);
+
+    bool counted = false;
+    tr064::Client& c = *g_client;
+    tr064::DeviceInfo info;
+    tr064::Result r = c.getDeviceInfo(info);
+    markResult(r);
+    if (r == tr064::Result::Ok) {
+      const bool reset = !first && info.uptimeSeconds < prevUptime;
+      prevUptime = info.uptimeSeconds;
+      first = false;
+      if (reset) {
+        g_rxMeter.reset();
+        g_txMeter.reset();
+        lastLink = lastHosts = lastWlan = lastGuestPw = lastBlocks = 0;  // re-read everything
+      }
+      edit([&](Snapshot& s) {
+        s.info = info;
+        s.uptimeReset = reset;
+        if (s.rebooting && (reset || info.uptimeSeconds < 300 || millis() - s.rebootSentMs > 240000))
+          s.rebooting = false;
+      });
+
+      tr064::WanStatus wan;
+      if (c.getWanStatus(wan) == tr064::Result::Ok)
+        edit([&](Snapshot& s) {
+          s.wan = wan;
+          s.haveWan = true;
+        });
+
+      // Prefer the router's own rate (AVM online monitor); fall back to the
+      // 32-bit totals (other routers, the mock). The 5690 Pro refreshes its
+      // totals only every ~5 s, so totals polled every 2 s jump between 0 and 2.5x.
+      uint32_t rx = 0, tx = 0, rxRate = 0, txRate = 0, maxRx = 0, maxTx = 0;
+      const tr064::Result om = g_onlineRateOk ? c.getOnlineRate(rxRate, txRate, &maxRx, &maxTx) : tr064::Result::NoService;
+      if (om == tr064::Result::Fault || om == tr064::Result::NoService || om == tr064::Result::BadResponse)
+        g_onlineRateOk = false;  // not offered: use the totals from now on
+      if (om == tr064::Result::Ok) {
+        edit([&](Snapshot& s) {
+          s.rateValid = true;
+          s.downMbps = rxRate * 8.0 / 1e6;
+          s.upMbps = txRate * 8.0 / 1e6;
+          s.usableDnMbps = maxRx * 8.0 / 1e6;
+          s.usableUpMbps = maxTx * 8.0 / 1e6;
+        });
+      } else if (!g_onlineRateOk && c.getTotalBytes(rx, tx) == tr064::Result::Ok) {
+        const uint32_t now = millis();
+        const bool a = g_rxMeter.sample(rx, now), b = g_txMeter.sample(tx, now);
+        edit([&](Snapshot& s) {
+          s.rateValid = a && b && g_rxMeter.valid() && g_txMeter.valid();
+          if (s.rateValid) {
+            s.downMbps = g_rxMeter.mbps();
+            s.upMbps = g_txMeter.mbps();
+          }
+        });
+      }
+
+      // The essentials are in (router, WAN, rate): count the poll now so the mood
+      // gets its sample even when the slower extras below take long (weak Wi-Fi).
+      edit([](Snapshot& s) { ++s.polls; });
+      counted = true;
+
+      const uint32_t now = millis();
+      if (!lastLink || now - lastLink >= kLinkEveryMs) {
+        lastLink = now;
+        tr064::LinkProperties lp;
+        if (c.getLinkProperties(lp) == tr064::Result::Ok) {
+          const double maxBps = lp.downstreamMaxBitRate ? lp.downstreamMaxBitRate * 1.2 : 1.2e9;
+          g_rxMeter.setMaxBitsPerSecond(maxBps);
+          g_txMeter.setMaxBitsPerSecond(lp.upstreamMaxBitRate ? lp.upstreamMaxBitRate * 1.2 : 1.2e9);
+          edit([&](Snapshot& s) {
+            s.link = lp;
+            s.haveLink = true;
+          });
+        }
+        std::string ext;
+        const bool okIp = wan.connected() && c.getExternalIp(ext) == tr064::Result::Ok;
+        edit([&](Snapshot& s) { s.externalIp = okIp ? ext : ""; });
+      }
+      if (!lastWlan || now - lastWlan >= kWlanEveryMs) {
+        lastWlan = now;
+        for (int n = 1; n <= 4; ++n) {
+          tr064::WlanInfo w;
+          const tr064::Result wr = c.getWlanInfo(n, w);
+          edit([&](Snapshot& s) {
+            s.haveWlan[n - 1] = wr == tr064::Result::Ok;
+            if (wr == tr064::Result::Ok) s.wlan[n - 1] = w;
+          });
+        }
+        // Who is on which Wi-Fi: signal per device (main networks), guest count
+        std::vector<tr064::WlanStation> st;
+        bool stOk = true;
+        for (int n = 1; n <= 3; ++n) {
+          int cnt = 0;
+          if (c.getWlanStationCount(n, cnt) != tr064::Result::Ok) {
+            stOk = false;
+            continue;
+          }
+          for (int i = 0; i < cnt && i < 32; ++i) {
+            tr064::WlanStation ws;
+            if (c.getWlanStation(n, i, ws) == tr064::Result::Ok) st.push_back(ws);
+          }
+        }
+        int guests = -1;
+        const bool gOk = c.getWlanStationCount(tr064::Client::kGuestWlan, guests) == tr064::Result::Ok;
+        edit([&](Snapshot& s) {
+          if (stOk) {
+            s.stations = std::move(st);
+            ++s.stationsVersion;
+          }
+          s.guestCount = gOk ? guests : -1;
+        });
+      }
+      if (!lastGuestPw || now - lastGuestPw >= kGuestPwEveryMs) {
+        lastGuestPw = now;
+        std::string pw;
+        if (c.getWlanPassphrase(tr064::Client::kGuestWlan, pw) == tr064::Result::Ok)
+          edit([&](Snapshot& s) {
+            s.guestPw = pw;
+            s.haveGuestPw = true;
+          });
+      }
+      if (!lastHosts || now - lastHosts >= kHostsEveryMs) {
+        lastHosts = now;
+        int n = 0;
+        if (c.getHostCount(n) == tr064::Result::Ok) {
+          std::vector<tr064::HostEntry> hosts;
+          for (int i = 0; i < n && i < 64; ++i) {
+            tr064::HostEntry h;
+            if (c.getHost(i, h) != tr064::Result::Ok) break;
+            hosts.push_back(h);
+            if (!(i % 4)) {  // let queued actions in during a long list
+              Req q2;
+              while (xQueueReceive(g_q, &q2, 0) == pdTRUE) runAction(q2);
+            }
+          }
+          // Which devices are blocked from the internet: one call per device, so
+          // only every 2 min (blocks made on the screen update at once anyway).
+          const bool checkBlocks = !lastBlocks || now - lastBlocks >= kBlocksEveryMs;
+          std::vector<std::string> blocked;
+          if (checkBlocks) {
+            lastBlocks = now;
+            for (const auto& h : hosts) {
+              bool b = false;
+              if (!h.ipAddress.empty() && c.getWanBlocked(h.ipAddress, b) == tr064::Result::Ok && b)
+                blocked.push_back(h.ipAddress);
+            }
+          }
+          edit([&](Snapshot& s) {
+            s.hosts = std::move(hosts);
+            s.haveHosts = true;
+            if (checkBlocks) s.blockedIps = std::move(blocked);
+            ++s.hostsVersion;
+          });
+        }
+      }
+    } else if (r == tr064::Result::Busy) {
+      // 404/503 while the router boots: keep the rebooting state
+    }
+
+    if (!counted) edit([](Snapshot& s) { ++s.polls; });
+    const uint32_t spent = millis() - t0;
+    if (spent < kPollMs) {
+      // Wait for the next poll, but run user actions at once.
+      if (xQueueReceive(g_q, &q, pdMS_TO_TICKS(kPollMs - spent)) == pdTRUE) runAction(q);
+    }
+  }
+}
+
+}  // namespace
+
+void begin() {
+  g_mu = xSemaphoreCreateMutex();
+  g_q = xQueueCreate(4, sizeof(Req));
+  g_client = new tr064::Client(g_transport, ROUTER_USER, ROUTER_PASS, esp_random());
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("router-screen");
+  WiFi.setAutoReconnect(true);
+  // Router and repeater share the network name: join the strongest of them,
+  // not the first one found (the ESP32 does not roam by itself).
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  // Log why a join fails (reason codes: 201 = network not found, 15/204 = wrong password).
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+    Serial.printf("wifi: disconnected, reason %u\n", info.wifi_sta_disconnected.reason);
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+    Serial.printf("wifi: got IP via %s, %d dBm\n", WiFi.BSSIDstr().c_str(), static_cast<int>(WiFi.RSSI()));
+  },
+               ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  // One scan at boot: does the configured network appear, and on which channel? (names are not printed)
+  const int n = WiFi.scanNetworks();
+  bool seen = false;
+  for (int i = 0; i < n; ++i)
+    if (WiFi.SSID(i) == WIFI_SSID) {
+      seen = true;
+      Serial.printf("wifi scan: configured network seen, %s, ch %ld, %ld dBm, auth %d\n",
+                    WiFi.BSSIDstr(i).c_str(), static_cast<long>(WiFi.channel(i)),
+                    static_cast<long>(WiFi.RSSI(i)), static_cast<int>(WiFi.encryptionType(i)));
+    }
+  if (!seen) Serial.printf("wifi scan: %d networks, configured network NOT seen on 2.4 GHz\n", n);
+  WiFi.scanDelete();
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  // The router as time server first (works once it has internet time), then public pools.
+  configTzTime(kTz, ROUTER_HOST, "pool.ntp.org", "time.cloudflare.com");
+  xTaskCreatePinnedToCore(pollTask, "tr064", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(checksTask, "checks", 6144, nullptr, 1, &g_checksTask, 0);
+}
+
+void checkNow() {
+  if (g_checksTask) xTaskNotifyGive(g_checksTask);
+}
+
+Snapshot snapshot() {
+  xSemaphoreTake(g_mu, portMAX_DELAY);
+  Snapshot s = g_snap;
+  xSemaphoreGive(g_mu);
+  return s;
+}
+
+void request(Action a, const std::string& arg) {
+  Req q{};
+  q.a = a;
+  strncpy(q.arg, arg.c_str(), sizeof q.arg - 1);
+  xQueueSend(g_q, &q, 0);
+}
+
+}  // namespace net

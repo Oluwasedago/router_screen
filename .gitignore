@@ -1,7 +1,9 @@
 .pio/
 .vscode/
 build/
+__pycache__/
 node_modules/
 firmware/include/secrets.h
 *.log
 .DS_Store
+HANDOVER.md

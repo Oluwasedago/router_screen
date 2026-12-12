@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Router screen manual</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body { font: 10.5pt/1.4 "Segoe UI", Arial, sans-serif; color: #111; margin: 0; }
+  h1 { font-size: 20pt; margin: 0 0 2mm; }
+  h2 { font-size: 12.5pt; margin: 5mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.5pt solid #111; }
+  p { margin: 0 0 2mm; }
+  .lead { color: #444; margin-bottom: 4mm; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 2mm; }
+  td, th { text-align: left; vertical-align: top; padding: 1.4mm 2mm; border-bottom: 0.5pt solid #bbb; }
+  th { font-size: 9pt; text-transform: uppercase; letter-spacing: .04em; color: #555; }
+  td:first-child { white-space: nowrap; font-weight: 600; }
+  .dot { display: inline-block; width: 3.2mm; height: 3.2mm; border-radius: 50%; margin-right: 1.5mm; vertical-align: -0.4mm; border: 0.5pt solid #0003; }
+  .g { background: #2fbf71; } .y { background: #e8b52a; } .o { background: #f08a24; } .r { background: #e5484d; } .b { background: #4b8bf5; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .box { border: 1pt solid #111; border-radius: 2mm; padding: 3mm; }
+  .key { display: inline-block; font-weight: 700; border: 1pt solid #111; border-radius: 1.2mm; padding: 0 1.6mm; font-size: 9.5pt; }
+  ol, ul { margin: 0 0 2mm; padding-left: 5mm; }
+  li { margin-bottom: 1mm; }
+  .page2 { break-before: page; }
+  .small { font-size: 9pt; color: #555; }
+</style>
+</head>
+<body>
+
+<h1>Router screen: quick manual</h1>
+<p class="lead">This small touch screen shows how the home internet is doing. It reads the router directly. It only watches and helps; the internet works the same with the screen switched off.</p>
+
+<h2>1. The face on the Home page</h2>
+<table>
+  <tr><th>You see</th><th>Meaning</th><th>What to do</th></tr>
+  <tr><td><span class="dot g"></span>All good</td><td>Internet online, router answering.</td><td>Nothing.</td></tr>
+  <tr><td><span class="dot y"></span>A bit slow</td><td>Online, but answers are slow (high ping), or a Wi-Fi radio is off.</td><td>Wait a few minutes. If it stays, see Diagnose.</td></tr>
+  <tr><td><span class="dot o"></span>No internet</td><td>The router is fine, but the line to the provider is down or not answering.</td><td>Usually the provider. Wait 5 min, then Actions &rsaquo; Reboot router.</td></tr>
+  <tr><td><span class="dot o"></span>Weak Wi-Fi here<br><span class="dot o"></span>Screen off Wi-Fi</td><td>The <b>screen's own</b> Wi-Fi signal is the problem. The network is probably fine.</td><td>Check a phone. Move the screen closer to the router or repeater.</td></tr>
+  <tr><td><span class="dot r"></span>Router not answering</td><td>The screen has Wi-Fi but the router does not reply.</td><td>Check the router's lights. Unplug the router for 10 s if phones are offline too.</td></tr>
+  <tr><td><span class="dot b"></span>Rebooting...</td><td>A router restart is running (about 1&frac12; minutes).</td><td>Wait.</td></tr>
+</table>
+<p>Below the face: <b>PING</b> (time to the internet, lower is better), <b>DEVICES</b> (how many are connected) and <b>WI-FI</b> (radios switched on). <b>SPEED NOW</b> is what the house is using right now, not a speed test. A full bar means your contracted line speed.</p>
+
+<h2>2. Pages (tabs at the bottom)</h2>
+<table>
+  <tr><td>Home</td><td>Status at a glance and current usage.</td></tr>
+  <tr><td>Devices</td><td>Everything connected, with signal bars. Tap a device to see details or to <b>block its internet</b> (needs the PIN). A red border means blocked.</td></tr>
+  <tr><td>Diagnose</td><td>The chain Screen &rarr; Wi-Fi &rarr; Router &rarr; Line &rarr; Internet &rarr; DNS. A green tick is OK; the first red step is where the problem is. <b>Log</b> lists past outages (hold to clear).</td></tr>
+  <tr><td>Actions</td><td><b>Guest Wi-Fi</b> on/off, new guest password, QR code for visitors to scan. <b>Reconnect</b> the internet line. <b>Reboot router</b> (needs the PIN).</td></tr>
+  <tr><td>Settings</td><td>Brightness (never below 10 %), auto-dim, night window, screensaver delay, smileys, chime, router and screen info.</td></tr>
+</table>
+
+<div class="cols">
+  <div class="box">
+    <b>Guest visitors</b>
+    <ol>
+      <li>Actions &rsaquo; Guest Wi-Fi &rsaquo; Turn on.</li>
+      <li>Let them scan the QR code with the phone camera.</li>
+      <li>Afterwards: Turn off, or make a new password.</li>
+    </ol>
+  </div>
+  <div class="box">
+    <b>Screensaver</b>
+    <p>After the set delay the screen shows a clock with the face, so the status stays visible from across the room. Tap anywhere (or press <span class="key">BOOT</span> once) to wake it.</p>
+  </div>
+</div>
+
+<div class="page2"></div>
+<h2>3. The three buttons on the side</h2>
+<table>
+  <tr><th>Button</th><th>Press</th><th>What happens</th></tr>
+  <tr><td><span class="key">RST</span></td><td>Short press</td><td>Restarts the screen at once. Always works, even when the screen is frozen. Settings are kept.</td></tr>
+  <tr><td rowspan="3"><span class="key">BOOT</span></td><td>Short press</td><td>Shows the clock screen, or wakes the screen.</td></tr>
+  <tr><td>Hold 3 s, release</td><td>Restarts the screen (a message appears at 3 s).</td></tr>
+  <tr><td>Hold 10 s, release</td><td><b>Factory reset</b>: brightness, screensaver and other settings plus the outage log go back to default. Wi-Fi and router login are kept.</td></tr>
+  <tr><td><span class="key">PWR</span></td><td>Long press</td><td>Switches the screen off; press again to switch on. (Power chip default, not yet tested on this screen. If unsure, unplug and replug USB.)</td></tr>
+  <tr><td><span class="key">BOOT</span> + <span class="key">RST</span></td><td>Hold BOOT, tap RST, release BOOT</td><td>Update mode for loading new software from a computer. The screen stays dark. Press RST to leave.</td></tr>
+</table>
+
+<h2>4. When something is wrong</h2>
+<table>
+  <tr><td>Screen frozen or black</td><td>Press <span class="key">RST</span>. If still black, check the USB cable and power.</td></tr>
+  <tr><td>Screen too dark to read</td><td>Tap it once (it may be in the screensaver). Settings &rsaquo; Brightness. Last resort: hold <span class="key">BOOT</span> 10 s.</td></tr>
+  <tr><td>Screen says no internet, but phones work</td><td>Look at the title: "Weak Wi-Fi here" or "Screen off Wi-Fi" means only the screen is affected. Move it closer.</td></tr>
+  <tr><td>Internet down everywhere</td><td>Wait 5 min (provider). Then Actions &rsaquo; Reboot router, or unplug the router for 10 s. Diagnose shows which step fails.</td></tr>
+  <tr><td>Somebody unknown on the Wi-Fi</td><td>Devices &rsaquo; tap it &rsaquo; Block device. For good: change the Wi-Fi password on the router.</td></tr>
+  <tr><td>PIN pad locked</td><td>Three wrong PINs lock it for 1 minute (longer each time). Wait.</td></tr>
+</table>
+
+<h2>5. For the owner</h2>
+<ul>
+  <li>The Wi-Fi name and password, router address, router login and reboot PIN are set in <code>firmware/include/secrets.h</code> before the software is loaded. If the Wi-Fi name or password changes, edit that file and load the software again (see the project README). Nothing else needs to change.</li>
+  <li>The screen joins the strongest access point with that name, router or repeater. A repeater must use the <b>same name and password</b> as the router.</li>
+  <li>The screen uses its own router user (<code>screen-user</code>). The router has to allow it access to settings.</li>
+  <li>Ping and DNS checks use about 0.1 KB/s. They don't slow the internet down.</li>
+</ul>
+<p class="small">Reboot PIN and passwords are deliberately not printed here.</p>
+
+</body>
+</html>

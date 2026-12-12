@@ -1,0 +1,8 @@
+{
+  "name": "model",
+  "version": "0.1.0",
+  "description": "router_screen model layer: rate meter, mood engine, gauge scale, diagnosis. Portable C++17, no Arduino dependency.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": { "flags": "-std=gnu++17" }
+}
