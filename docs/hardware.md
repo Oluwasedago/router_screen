@@ -21,8 +21,11 @@ Electrical, from Waveshare's README and example code ([github.com/waveshareteam/
 
 The repo mentions **V1 and V2 PCB revisions** with separate schematics. Check the marking on the board.
 
+## Firmware environments
+The screen app is `pio run -e home -t upload --upload-port COM4` (`firmware/app`). The bring-up program below is still there for hardware checks.
+
 ## Bring-up firmware
-`firmware/` currently builds a bring-up program. Flash it with `pio run -t upload`, then open `pio device monitor`. At boot it prints the chip, flash, PSRAM and an I²C scan, then shows a landscape test screen. Serial commands: `b <0-100>` backlight, `r <0-3>` rotation, `t <0-7>` touch mapping, `s` I²C scan, `sweep` backlight fade, `i` board report, `pmu` power-chip rails, `lcd [MHz] [mode]` re-init the panel.
+`firmware/` also builds a bring-up program. Flash it with `pio run -t upload`, then open `pio device monitor`. At boot it prints the chip, flash, PSRAM and an I²C scan, then shows a landscape test screen. Serial commands: `b <0-100>` backlight, `r <0-3>` rotation, `t <0-7>` touch mapping, `s` I²C scan, `sweep` backlight fade, `i` board report, `pmu` power-chip rails, `lcd [MHz] [mode]` re-init the panel.
 
 The boot report prints before the PC can reopen the port, so use `i` to see it. If the board was started in download mode (BOOT held), it stays in the ROM loader after flashing until reset (RST button, or `esptool --after watchdog-reset`).
 
@@ -39,6 +42,10 @@ Board on the desk (2026-12-12): **ESP32-S3-Touch-LCD-3.5-C** (cased, OV5640 came
 - [x] Touch mapping 5 with rotation 1: dots under the finger; logged touches cover x 16-479, y 14-317
 - [x] Backlight PWM dims across the strip, user reports it works well. Lowest readable level, flicker and whine not yet noted.
 - MISO (panel SDO) never answered bit-banged read commands (all 1s). Not needed for drawing; do not rely on reading the panel.
+- [x] Wi-Fi on the desk: -78 to -84 dBm from the router (unreliable joins); -31 dBm through the TL-WA850RE repeater with the same SSID (2026-12-12)
+- [ ] BOOT button (GPIO 0) in the app: short press, 3 s and 10 s holds are coded but not yet pressed by the user
+- [ ] PWR button: power chip default (long press off, press on) assumed, not tested
+- [ ] Exact button positions on the case (printable labels in `docs/print/` are cut out and placed by hand)
 - [ ] IMU interrupt wiring (needed for wake on knock); check the schematic
 - [ ] RTC backup battery connector
 - [ ] Audio path (chime) through the ES8311

@@ -4,28 +4,29 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 
 > **Status: running on the board.** The firmware (`firmware/app`, env `home`) runs on a Waveshare ESP32-S3-Touch-LCD-3.5-C with live data from a FRITZ!Box 5690 Pro over Wi-Fi. Other FRITZ!Box models and other TR-064 routers are untested.
 
-![Home screen](media/home.png)
+![Home screen in the browser simulator (original design)](media/home.png)
 
-## What it will do
+## What it does
 
-- **Live speed:** two arc gauges (download, upload) from the router's own traffic counters. The scale follows the line rate the router reports (auto) or the plan you pick (manual). This is live traffic, not a speed test.
-- **Mood faces:** happy, meh, worried, down, rebooting, with hysteresis so it does not flicker.
-- **Diagnose:** a chain (this screen, router, line, internet, DNS) that shows where the break is.
-- **Devices:** up to 14 at a glance, with paging.
-- **Guest Wi-Fi:** name, password and a scan-to-join QR code; hold a button to set a new password and disconnect every guest.
-- **Power management:** auto-dim, clock screensaver with the connection smiley, night window, wake on knock or alert, adjustable polling.
-- **Actions:** reconnect, reboot (hold to confirm).
+- **Status first:** a large mood face and title (All good, A bit slow, No internet, Router not answering, Rebooting), with ping, device count and Wi-Fi radios. If the screen's own Wi-Fi is the problem, it says so instead of blaming the router.
+- **Live speed:** download and upload bars from the router's own rate (FRITZ!Box online monitor), log-scale, full bar = the usable line rate. This is live traffic, not a speed test.
+- **Diagnose:** a chain (this screen, router, line, internet, DNS) with ping and DNS checks every 10 s, plus an outage log kept across restarts.
+- **Devices:** everything connected, with Wi-Fi signal bars; block or allow one device's internet (PIN).
+- **Guest Wi-Fi:** on/off, a new password, and a scan-to-join QR code.
+- **Actions:** reconnect the line, reboot the router (PIN).
+- **Clock screensaver** with the mood face, auto-dim, night window, settings kept in flash.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
 | `simulator/index.html` | The whole UI and power logic as one HTML file. Open it in a browser. |
-| `firmware/` | ESP32-S3 firmware (PlatformIO). `lib/tr064` (router client) and `lib/model` (rates, mood, scale, diagnose) are portable C++; `src/` is a bring-up program for the display, touch and backlight. |
+| `firmware/` | ESP32-S3 firmware (PlatformIO). `app/` is the screen (env `home`); `lib/tr064` (router client) and `lib/model` (rates, mood, diagnose) are portable C++; `src/` is a bring-up program for the display, touch and backlight. |
 | `tools/mock_router/` | Mock TR-064 router for development: five scenarios, digest auth, made-up data. |
 | `tools/router_probe.py` | Read-only check of a real router's TR-064 services and actions. |
 | `tests/host/` | PC tests for the C++ libraries, including against the mock. |
-| `docs/` | Architecture, UI spec, hardware notes, router (TR-064) notes, verify-on-arrival checklist, roadmap. |
+| `docs/` | Architecture, UI spec, hardware notes, router (TR-064) notes, roadmap; `docs/print/` manual and button labels. |
+| `tools/make_stickers.py` | Prints Wi-Fi stickers (with QR) from live router values, to a folder outside the repo. |
 | `CLAUDE.md` | Project guide for Claude Code: state, rules, next work. |
 | `media/` | Screenshots and a 30-second demo video. |
 
