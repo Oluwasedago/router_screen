@@ -22,12 +22,18 @@
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_18 1
+#define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_MONTSERRAT_36 1
+#define LV_FONT_MONTSERRAT_48 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
 
 // Widgets in use; the rest stay at their defaults.
 #define LV_USE_ARC 1
 #define LV_USE_LABEL 1
 #define LV_USE_BUTTON 1
+#define LV_USE_SLIDER 1
+#define LV_USE_SWITCH 1
+#define LV_USE_QRCODE 1  // guest Wi-Fi join code
 
 #endif  // LV_CONF_H

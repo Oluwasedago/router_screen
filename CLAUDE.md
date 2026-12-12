@@ -36,7 +36,7 @@ Rules:
 ## Next work (in order)
 1. Real-router check: done (2026-12-04). Reads OK, guest key reset OK, reboot takes ~72 s and shows HTTP 404 while booting. Still open: anything that needs a live internet line (after switch-over).
 2. PlatformIO project builds and flashes; display, touch, backlight in landscape: done (2026-12-12). Still open: USB-C side (rotation 1 or 3), PCB revision, lowest backlight level, IMU interrupt, RTC battery, audio, idle current.
-3. LVGL port of Home with fake data: Home done and seen on the board (2026-12-12, `firmware/app`, `pio run -e home`). Other pages in progress; then a PC simulator.
+3. LVGL port with fake data: all pages (Home, Devices, Diagnose, Actions + Guest with QR, Settings + Speed/About, screensaver) run on the board (2026-12-12, `firmware/app`, `pio run -e home`). Next: visual polish against the simulator, then a PC simulator.
 4. Wi-Fi + NTP + clock screensaver; then live data and the remaining pages.
 
 ## Open questions

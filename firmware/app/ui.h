@@ -1,8 +1,11 @@
 // Screen UI built with LVGL. Layout and colours follow docs/ui-spec.md and
-// simulator/index.html. Only Home is built so far; other rail pages show a
-// placeholder.
+// simulator/index.html. The UI draws from ui::State and reports user actions
+// through ui::Callbacks; it holds no router logic and no example data.
 #pragma once
 #include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "model.h"
 
@@ -10,21 +13,81 @@ namespace ui {
 
 struct HomeData {
   double downMbps = 0, upMbps = 0;
-  double downBase = 100, upBase = 40;  // scale base (auto: max(line rate, peak))
-  bool scaleAuto = true;
+  double downBase = 100, upBase = 40;  // gauge scale base (auto: max(line rate, peak))
   model::Mood mood = model::Mood::Happy;
-  const char* moodSub = "";
-  int devices = -1;    // -1 unknown
-  int latencyMs = -1;  // -1 unknown
+  std::string moodSub;      // line under the mood title (Home)
+  std::string saverStatus;  // status pill on the screensaver
+  int devices = -1;         // -1 unknown
+  int latencyMs = -1;       // -1 unknown
   int radiosOn = -1, radiosTotal = -1;
-  const char* ssid = "";
-  const char* guestSsid = nullptr;  // nullptr: guest off
   char clock[6] = "--:--";
+  int minuteOfDay = -1;  // for the night window; -1 unknown
 };
 
-void begin();
-void showHome(const HomeData& d);  // update Home with new values
-// Called when the user taps the mood strip (demo hook).
-void onMoodTap(void (*cb)());
+enum class DevIcon : uint8_t { Monitor, Tablet, Wifi, Drive, Loop, Bell, Tint, Plug };
+struct Device {
+  const char* name;
+  const char* conn;
+  DevIcon icon;
+  uint8_t signal;  // 0..3
+  bool away;
+};
+
+using Rows = std::vector<std::pair<std::string, std::string>>;
+
+struct State {
+  HomeData home;
+  std::string ssid;
+  bool routerStale = false;  // router not answering: lists are last known
+
+  std::vector<Device> devices;
+
+  model::Check check[5] = {};
+  std::string checkText[5];
+  std::string verdict;
+  std::string checkedAt;
+
+  bool guestOn = true;
+  std::string guestSsid, guestPw;
+  int guestCount = 0;
+  std::string lastReboot;
+
+  // Settings (defaults from the simulator)
+  int brightness = 70;
+  bool smileys = true, dark = false, clockSaver = true, autoDim = true, nightOn = true, wakeKnock = true,
+       wakeAlert = true, chime = true;
+  bool speedAuto = true;
+  int planDn = 100, planUp = 40;
+  int lineDn = 100, lineUp = 40;  // router-reported line rate (Mbit/s)
+
+  Rows aboutRouter, aboutScreen;
+  std::string dateText;
+};
+
+struct Callbacks {
+  void (*setBacklight)(int percent) = nullptr;
+  void (*reconnect)() = nullptr;
+  void (*reboot)() = nullptr;
+  void (*guestToggle)() = nullptr;
+  void (*guestNewPassword)() = nullptr;
+  void (*rerunChecks)() = nullptr;
+  void (*moodTap)() = nullptr;          // demo: tap the mood strip
+  void (*settingsChanged)() = nullptr;  // a setting in State changed
+};
+
+enum class Power { Active, Saver, Off };
+
+void begin(State* state, const Callbacks& cb);
+void rebuild();  // after structural changes (lists, guest, theme, mood scenario)
+void refresh();  // live values: gauges, chips, mood, clock
+// Call often; handles idle -> screensaver -> off (docs/ui-spec.md defaults).
+void tick(uint32_t nowMs);
+// Feed every touch sample. Returns true if the sample must not reach LVGL
+// (the first touch on the screensaver only wakes the screen).
+bool touch(bool pressed, uint32_t nowMs);
+void toast(const char* text);
+Power power();
+int scaleTopDown();  // gauge ceilings currently shown (for About rows)
+int scaleTopUp();
 
 }  // namespace ui
