@@ -1268,9 +1268,10 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
 constexpr int kClockPx = 168;
 constexpr int kDigitTop = (987 - 716) * kClockPx / 1000;
 constexpr int kDigitH = 716 * kClockPx / 1000;
-constexpr int kDatePx = 24, kStatusPx = 18;
-constexpr int kBlockH = kDigitH + 24 + kDatePx + 16 + kStatusPx;
-constexpr int kDigitY = (kH - kBlockH) / 2 - 6;
+constexpr int kDatePx = 24, kStatusPx = 20;
+constexpr int kSaverFace = 60;  // smiley in the status row: mood at a glance from afar
+constexpr int kBlockH = kDigitH + 24 + kDatePx + 14 + kSaverFace;
+constexpr int kDigitY = (kH - kBlockH) / 2;
 
 const lv_font_t* latoFont(int px, const lv_font_t* fallback) {
   struct Slot { int px; const lv_font_t* f; };
@@ -1306,13 +1307,19 @@ void buildSaver(lv_obj_t* scr) {
   lv_obj_set_size(S.saverPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(S.saverPill, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(S.saverPill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(S.saverPill, 10, 0);
-  lv_obj_align(S.saverPill, LV_ALIGN_TOP_MID, 0, kDigitY + kDigitH + 24 + kDatePx + 16);
-  S.saverDot = plain(S.saverPill);
-  lv_obj_set_size(S.saverDot, 8, 8);
-  fill(S.saverDot, moodColour(m));
-  lv_obj_set_style_radius(S.saverDot, LV_RADIUS_CIRCLE, 0);
-  S.saverStatus = label(S.saverPill, latoFont(kStatusPx, &lv_font_montserrat_16), lv_color_hex(0x7D7D88),
+  lv_obj_set_style_pad_column(S.saverPill, 14, 0);
+  lv_obj_align(S.saverPill, LV_ALIGN_TOP_MID, 0, kDigitY + kDigitH + 24 + kDatePx + 14);
+  S.saverDot = plain(S.saverPill);  // the face (or a dot with smileys off); refresh() watches it for mood changes
+  if (S.st->smileys) {
+    lv_obj_set_size(S.saverDot, kSaverFace, kSaverFace);
+    S.face = S.saverDot;
+    drawFace(S.face, m);
+  } else {
+    lv_obj_set_size(S.saverDot, 10, 10);
+    fill(S.saverDot, moodColour(m));
+    lv_obj_set_style_radius(S.saverDot, LV_RADIUS_CIRCLE, 0);
+  }
+  S.saverStatus = label(S.saverPill, latoFont(kStatusPx, &lv_font_montserrat_20), lv_color_hex(0x9B9BA5),
                         S.st->home.saverStatus.c_str());
   fitLabel(S.saverStatus, kW - 60);
 }
@@ -1364,14 +1371,14 @@ void doRebuild() {
 
 void applyBacklight() {
   const bool night = inNight();
-  constexpr int kNightLevel = 20, kSaverDay = 40;
+  constexpr int kNightLevel = 20, kSaverDay = 25, kSaverNight = 12;
   int b = S.st->brightness;
   if (b < kMinBrightness) b = kMinBrightness;
   if (S.power == Power::Off) b = 0;
-  // Saver: at most kSaverDay by day (60 was a little bright), the night level
-  // at night; never brighter than the user's own setting.
+  // Saver: at most kSaverDay by day, kSaverNight at night (user: dimmer, 2026-12-12);
+  // never brighter than the user's own setting.
   else if (S.power == Power::Saver) {
-    const int cap = night ? kNightLevel : kSaverDay;
+    const int cap = night ? kSaverNight : kSaverDay;
     if (b > cap) b = cap;
   }
   else if (night) b = kNightLevel;
