@@ -35,6 +35,13 @@ struct Device {
 
 using Rows = std::vector<std::pair<std::string, std::string>>;
 
+// One line of the outage log (Diagnose > Log), already formatted.
+struct LogRow {
+  std::string when, what, dur;
+  bool open = false;    // still ongoing
+  bool severe = false;  // internet/line/router down (red), else amber/grey
+};
+
 struct State {
   HomeData home;
   std::string ssid;
@@ -69,6 +76,8 @@ struct State {
   std::string screenFoot = "This screen";
   std::string devicesNote;  // small note top right of Devices (one page)
   std::string dateText;
+  std::vector<LogRow> logRows;  // newest first
+  std::string logSummary;       // e.g. "Last 24 h: 2 drops, 3 min without internet"
 };
 
 struct Callbacks {
@@ -80,6 +89,7 @@ struct Callbacks {
   void (*rerunChecks)() = nullptr;
   void (*moodTap)() = nullptr;          // tap on the mood strip; default opens Diagnose
   void (*settingsChanged)() = nullptr;  // a setting in State changed
+  void (*clearLog)() = nullptr;
 };
 
 enum class Power { Active, Saver, Off };
@@ -94,7 +104,8 @@ void tick(uint32_t nowMs);
 bool touch(bool pressed, uint32_t nowMs);
 void toast(const char* text);
 Power power();
-bool showingDiagnose();  // the Diagnose page is on screen (live times may redraw it)
+bool showingDiagnose();
+bool showingLog();      // the outage log is on screen  // the Diagnose page is on screen (live times may redraw it)
 int scaleTopDown();  // gauge ceilings currently shown (for About rows)
 int scaleTopUp();
 

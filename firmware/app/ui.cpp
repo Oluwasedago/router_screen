@@ -45,7 +45,9 @@ constexpr int kGaugeH = 200, kStripH = 62, kGap = 8;
 constexpr int kCardW = (kBodyW - 10) / 2;  // 191
 
 enum class Page { Home, Devices, Diagnose, Actions, Settings };
-enum class Sub { None, Guest, Speed, AboutRouter, AboutScreen, Pin };
+enum class Sub { None, Guest, Speed, AboutRouter, AboutScreen, Pin, Log };
+
+constexpr int kMinBrightness = 10;  // percent; lower and the screen can't be read to fix it
 
 // ---- Small builders ----
 lv_obj_t* plain(lv_obj_t* parent) {
@@ -548,6 +550,7 @@ const char* subTitle() {
     case Sub::AboutRouter: return "About router";
     case Sub::AboutScreen: return "About screen";
     case Sub::Pin: return "Reboot router";
+    case Sub::Log: return "Outage log";
     default: return kPages[static_cast<int>(S.page)];
   }
 }
@@ -748,11 +751,59 @@ void buildDiagnose(lv_obj_t* scr) {
   }
 
   labelAt(scr, &lv_font_montserrat_10, P.mut, S.st->checkedAt.c_str(), kBodyX + 2, footY + 9);
+  char lb[24];
+  snprintf(lb, sizeof lb, LV_SYMBOL_LIST "  Log (%d)", static_cast<int>(S.st->logRows.size()));
+  lv_obj_t* lg = pill(scr, 104, 30, P.s1, P.pur, lb);
+  lv_obj_set_style_border_color(lg, P.line, 0);
+  lv_obj_set_style_border_width(lg, 1, 0);
+  lv_obj_set_pos(lg, kBodyX + kBodyW - 118 - 10 - 104, footY);
+  onClick(lg, [](lv_event_t*) { go(Page::Diagnose, Sub::Log); });
   lv_obj_t* run = pill(scr, 118, 30, P.acc, lv_color_white(), LV_SYMBOL_REFRESH "  Run again");
   lv_obj_set_pos(run, kBodyX + kBodyW - 118, footY);
   onClick(run, [](lv_event_t*) {
     if (S.cb.rerunChecks) S.cb.rerunChecks();
   });
+}
+
+// ---- Outage log (Diagnose > Log) ----
+void buildLog(lv_obj_t* scr) {
+  const State& st = *S.st;
+  labelAt(scr, &lv_font_montserrat_12, P.mut, st.logSummary.c_str(), kBodyX + 2, kTop + 4, kBodyW - 120);
+  lv_obj_t* clr = pill(scr, 108, 26, P.s1, P.mut, "hold to clear", &lv_font_montserrat_12);
+  lv_obj_set_style_border_color(clr, P.line, 0);
+  lv_obj_set_style_border_width(clr, 1, 0);
+  lv_obj_set_pos(clr, kBodyX + kBodyW - 108, kTop - 2);
+  makeHold(clr, [] {
+    if (S.cb.clearLog) S.cb.clearLog();
+    toast("Log cleared");
+  });
+
+  const int y0 = kTop + 30;
+  lv_obj_t* list = box(scr, kBodyX, y0, kBodyW, kBodyBottom - y0);
+  lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(list, LV_OBJ_FLAG_CLICKABLE);  // needed to drag-scroll
+  lv_obj_set_scroll_dir(list, LV_DIR_VER);
+  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(list, 5, 0);
+  if (st.logRows.empty()) {
+    lv_obj_t* e = label(list, &lv_font_montserrat_14, P.mut, "No drops recorded. The screen notes every outage here, with its time and length.");
+    lv_obj_set_width(e, kBodyW - 10);
+    lv_label_set_long_mode(e, LV_LABEL_LONG_WRAP);
+    return;
+  }
+  for (const auto& r : st.logRows) {
+    lv_obj_t* row = card(list, 0, 0, kBodyW - 6, 40, 10);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE);
+    const lv_color_t col = r.open ? P.bad : r.severe ? P.acc : P.mut;
+    lv_obj_t* dot = box(row, 10, 15, 10, 10);
+    fill(dot, col);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    labelAt(row, &lv_font_montserrat_14, P.ink, r.what.c_str(), 28, 3, kBodyW - 6 - 28 - 110);
+    labelAt(row, &lv_font_montserrat_10, P.mut, r.when.c_str(), 28, 23, kBodyW - 6 - 28 - 110);
+    lv_obj_t* d = label(row, &lv_font_montserrat_12, r.open ? P.bad : P.ink, r.dur.c_str());
+    lv_obj_align(d, LV_ALIGN_RIGHT_MID, -10, 0);
+  }
 }
 
 // ---- Actions ----
@@ -1100,7 +1151,7 @@ void buildSettings(lv_obj_t* scr) {
   lv_obj_t* sl = lv_slider_create(br);
   lv_obj_set_size(sl, colW - 20, 6);
   lv_obj_align(sl, LV_ALIGN_TOP_LEFT, 10, 34);
-  lv_slider_set_range(sl, 5, 100);
+  lv_slider_set_range(sl, kMinBrightness, 100);  // never so dark the screen cannot be used
   lv_slider_set_value(sl, st.brightness, LV_ANIM_OFF);
   lv_obj_set_style_bg_color(sl, P.track, LV_PART_MAIN);
   lv_obj_set_style_bg_color(sl, P.acc, LV_PART_INDICATOR);
@@ -1112,7 +1163,7 @@ void buildSettings(lv_obj_t* scr) {
       [](lv_event_t* e) {
         lv_obj_t* s = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
         int v = (lv_slider_get_value(s) + 2) / 5 * 5;
-        if (v < 5) v = 5;
+        if (v < kMinBrightness) v = kMinBrightness;
         S.st->brightness = v;
         if (S.brVal) lv_label_set_text_fmt(S.brVal, "%d %%", v);
         if (S.cb.settingsChanged) S.cb.settingsChanged();
@@ -1315,7 +1366,10 @@ void doRebuild() {
   switch (S.page) {
     case Page::Home: buildHome(scr); break;
     case Page::Devices: buildDevices(scr); break;
-    case Page::Diagnose: buildDiagnose(scr); break;
+    case Page::Diagnose:
+      if (S.sub == Sub::Log) buildLog(scr);
+      else buildDiagnose(scr);
+      break;
     case Page::Actions:
       if (S.sub == Sub::Guest) buildGuest(scr);
       else if (S.sub == Sub::Pin) buildPin(scr);
@@ -1338,6 +1392,7 @@ void applyBacklight() {
   const bool night = inNight();
   constexpr int kNightLevel = 20, kSaverDay = 60;
   int b = S.st->brightness;
+  if (b < kMinBrightness) b = kMinBrightness;
   if (S.power == Power::Off) b = 0;
   // Saver: the clock must read from across the room, so by day it keeps at
   // least kSaverDay (was 15 %, too dim); at night it stays at the night level.
@@ -1361,7 +1416,8 @@ void begin(State* state, const Callbacks& cb) {
 
 void rebuild() { S.needRebuild = true; }
 
-bool showingDiagnose() { return S.power == Power::Active && S.page == Page::Diagnose; }
+bool showingDiagnose() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::None; }
+bool showingLog() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::Log; }
 
 void refresh() {
   State& st = *S.st;
@@ -1403,9 +1459,9 @@ void tick(uint32_t nowMs) {
   State& st = *S.st;
   const bool night = inNight();
   const uint32_t idle = nowMs - S.lastTouch;
-  // Screensaver after the chosen idle time (Settings); at night at most 15 s.
+  // Screensaver after the chosen idle time (Settings), the same day and night.
   // Without the clock saver the screen goes dark 90 s after that.
-  const int saverS = night && st.saverAfterS > 15 ? 15 : st.saverAfterS;
+  const int saverS = st.saverAfterS;
   const uint32_t dimAfter = saverS * 1000u, offAfter = (saverS + 90) * 1000u;
   Power p = Power::Active;
   if (S.forcedSaver) p = Power::Saver;

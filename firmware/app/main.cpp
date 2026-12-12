@@ -15,6 +15,7 @@
 #include "model.h"
 #include "net.h"
 #include "config.h"
+#include "eventlog.h"
 #include "ui.h"
 
 namespace {
@@ -109,7 +110,7 @@ void fillAbout() {
     line += " - " + g_n.link.physicalLinkStatus;
     if (g_n.link.downstreamMaxBitRate)
       line += " - " + std::to_string(lineMbps(g_n.link.downstreamMaxBitRate, 0)) + "/" +
-              std::to_string(lineMbps(g_n.link.upstreamMaxBitRate, 0)) + " Mbit/s";
+              std::to_string(lineMbps(g_n.link.upstreamMaxBitRate, 0)) + " Mbit/s max";
   }
   char scale[48];
   snprintf(scale, sizeof scale, "%s - %d/%d", g_st.speedAuto ? "auto" : "plan",
@@ -122,6 +123,9 @@ void fillAbout() {
       {"Firmware", have ? i.softwareVersion : "-"},
       {"Uptime", have && g_n.routerReachable ? uptimeText(i.uptimeSeconds) : "-"},
       {"Line", line},
+      {"Usable speed", g_st.lineKnown && g_n.usableDnMbps > 1
+                           ? std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp) + " Mbit/s (the gauges' line mark)"
+                           : std::string("not reported")},
       {"Internet", g_n.haveWan ? g_n.wan.connectionStatus : "-"},
       {"WAN address", g_n.externalIp.empty() ? "none" : g_n.externalIp},
       {"Router address", ROUTER_HOST},
@@ -144,6 +148,75 @@ void fillAbout() {
                                      (g_st.clockSaver ? ", clock stays on" : ", then screen off")},
                       {"Polling", "every 2 s"},
                       {"Router login", g_n.authFailed ? "REFUSED" : (g_n.everReached ? "ok" : "not yet")}};
+}
+
+
+// ---- Outage log ----
+std::string durText(uint32_t s) {
+  char b[32];
+  if (s < 60) snprintf(b, sizeof b, "%lu s", static_cast<unsigned long>(s));
+  else if (s < 3600) snprintf(b, sizeof b, "%lu min %02lu s", static_cast<unsigned long>(s / 60), static_cast<unsigned long>(s % 60));
+  else snprintf(b, sizeof b, "%lu h %02lu min", static_cast<unsigned long>(s / 3600), static_cast<unsigned long>((s / 60) % 60));
+  return b;
+}
+
+void trackEvents(uint32_t now) {
+  using evlog::Type;
+  static bool prevRebooting = false;
+  static uint32_t prevUptime = 0;
+  if (g_n.rebooting && !prevRebooting) evlog::instant(Type::RebootFromScreen);
+  prevRebooting = g_n.rebooting;
+  if (g_n.routerReachable && g_n.info.uptimeSeconds) {
+    if (prevUptime && g_n.info.uptimeSeconds + 10 < prevUptime) evlog::instant(Type::RouterRestart);
+    prevUptime = g_n.info.uptimeSeconds;
+  }
+  if (!g_n.everReached) return;  // start-up: Wi-Fi joining is not an outage
+  const bool wifi = g_n.wifiUp, router = wifi && g_n.routerReachable, quiet = g_n.rebooting;
+  const bool up = wanUp();
+  evlog::track(Type::ScreenWifi, !wifi, now, 5);
+  evlog::track(Type::RouterSilent, wifi && !g_n.routerReachable && !quiet, now, 6);
+  evlog::track(Type::LineDown, router && g_n.haveWan && !up && !quiet, now, 4);
+  // One failed check round (3 pings) is enough; the next good round ends it.
+  evlog::track(Type::NoInternet, router && up && g_n.checksRun && !g_n.internetOk, now, 0);
+  evlog::track(Type::DnsFail, router && up && g_n.checksRun && g_n.internetOk && !g_n.dnsOk, now, 0);
+}
+
+void fillLog() {
+  using evlog::Type;
+  const time_t nowT = time(nullptr);
+  const bool timeOk = nowT > 1700000000;
+  g_st.logRows.clear();
+  int drops = 0;
+  uint32_t downS = 0;
+  for (const auto& e : evlog::entries()) {
+    ui::LogRow r;
+    r.what = evlog::name(e.type);
+    if (e.start) {
+      const time_t t = e.start;
+      struct tm lt;
+      localtime_r(&t, &lt);
+      char b[32];
+      strftime(b, sizeof b, "%a %d %b  %H:%M:%S", &lt);
+      r.when = b;
+    } else {
+      r.when = "time not known (no internet time yet)";
+    }
+    const bool instant = e.type == Type::RouterRestart || e.type == Type::RebootFromScreen;
+    r.open = e.open;
+    r.severe = e.type == Type::LineDown || e.type == Type::NoInternet || e.type == Type::RouterSilent;
+    uint32_t d = e.dur;
+    if (e.open) d = e.start && timeOk ? static_cast<uint32_t>(nowT) - e.start : 0;
+    r.dur = instant ? "" : e.open ? (d ? "now - " + durText(d) : "ongoing") : durText(d);
+    const bool recent = timeOk && e.start && static_cast<uint32_t>(nowT) - e.start < 86400;
+    if (recent && r.severe) {
+      ++drops;
+      downS += d;
+    }
+    g_st.logRows.push_back(r);
+  }
+  if (!timeOk) g_st.logSummary = std::to_string(g_st.logRows.size()) + " events recorded";
+  else if (!drops) g_st.logSummary = "Last 24 h: no drops";
+  else g_st.logSummary = "Last 24 h: " + std::to_string(drops) + (drops == 1 ? " drop, " : " drops, ") + durText(downS) + " down";
 }
 
 void applySnapshot(uint32_t now) {
@@ -189,7 +262,13 @@ void applySnapshot(uint32_t now) {
   g_st.routerStale = !g_n.routerReachable;
 
   // Line rate for the gauge scale
-  if (g_n.haveLink && g_n.link.downstreamMaxBitRate) {
+  // Prefer the usable maximum (close to the provider's bitrate) over the line's
+  // attainable Layer1 rate, which is higher than what the contract delivers.
+  if (g_n.usableDnMbps > 1 && g_n.usableUpMbps > 0.1) {
+    g_st.lineKnown = true;
+    g_st.lineDn = static_cast<int>(lround(g_n.usableDnMbps));
+    g_st.lineUp = static_cast<int>(lround(g_n.usableUpMbps));
+  } else if (g_n.haveLink && g_n.link.downstreamMaxBitRate) {
     g_st.lineKnown = true;
     g_st.lineDn = lineMbps(g_n.link.downstreamMaxBitRate, 100);
     g_st.lineUp = lineMbps(g_n.link.upstreamMaxBitRate, 40);
@@ -332,6 +411,8 @@ void applySnapshot(uint32_t now) {
   g_st.lastReboot = g_n.everReached ? "Router up " + uptimeText(g_n.info.uptimeSeconds) : "Router not reached yet";
 
   fillAbout();
+  trackEvents(now);
+  fillLog();
 
   // Toast from the last user action
   if (g_n.toastVersion != g_lastToast) {
@@ -352,6 +433,8 @@ void applySnapshot(uint32_t now) {
   for (int i = 0; i < 5; ++i)
     sig += "|" + std::to_string(static_cast<int>(g_st.check[i])) + (i < 3 || diag ? g_st.checkText[i] : "");
   if (diag) sig += g_st.checkedAt.substr(0, 10);
+  sig += "|log" + std::to_string(evlog::version());
+  if (ui::showingLog()) sig += "|" + std::to_string(millis() / 10000);  // ongoing durations every 10 s
   if (sig != g_structSig) {
     g_structSig = sig;
     ui::rebuild();
@@ -442,6 +525,7 @@ void loadSettings() {
   s.planDn = g_prefs.getInt("plandn", s.planDn);
   s.planUp = g_prefs.getInt("planup", s.planUp);
   s.saverAfterS = g_prefs.getInt("saver", s.saverAfterS);
+  if (s.brightness < 10) s.brightness = 10;  // older saves allowed 5 %
   g_prefs.end();
 }
 
@@ -500,6 +584,7 @@ void setup() {
   lv_indev_set_read_cb(in, readTouch);
 
   loadSettings();
+  evlog::begin();
   hw::backlightSet(static_cast<uint8_t>(g_st.brightness));
   net::begin();
   g_n = net::snapshot();
@@ -529,6 +614,7 @@ void setup() {
     net::checkNow();
     ui::toast("Checking again...");
   };
+  cb.clearLog = [] { evlog::clear(); };
   cb.settingsChanged = [] {
     fillAbout();
     g_saveAt = millis() + 3000;

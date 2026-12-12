@@ -263,7 +263,7 @@ Result Client::getTotalBytes(uint32_t& received, uint32_t& sent) {
   return r;
 }
 
-Result Client::getOnlineRate(uint32_t& rx, uint32_t& tx) {
+Result Client::getOnlineRate(uint32_t& rx, uint32_t& tx, uint32_t* maxRx, uint32_t* maxTx) {
   Args a;
   const Result r = call(kWanCommon, "X_AVM-DE_GetOnlineMonitor", {{"NewSyncGroupIndex", "0"}}, a);
   if (r != Result::Ok) return r;
@@ -275,6 +275,8 @@ Result Client::getOnlineRate(uint32_t& rx, uint32_t& tx) {
   if (get(a, "Newds_current_bps").empty()) return Result::BadResponse;
   rx = first("Newds_current_bps");
   tx = first("Newus_current_bps");
+  if (maxRx) *maxRx = getU32(a, "Newmax_ds");
+  if (maxTx) *maxTx = getU32(a, "Newmax_us");
   return r;
 }
 

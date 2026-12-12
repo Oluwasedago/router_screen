@@ -94,7 +94,11 @@ class Client {
   // AVM extension: the router's own current rate in bytes per second (newest of
   // its 5 s samples). Smoother than the totals, which a 5690 Pro only refreshes
   // about every 5 s (2026-12-12: polling them every 2 s mostly read zero deltas).
-  Result getOnlineRate(uint32_t& rxBytesPerSec, uint32_t& txBytesPerSec);
+  // maxRx/maxTx (optional): the usable maximum in bytes/s (Newmax_ds/us); on DSL
+  // close to the provider's bitrate (2026-12-12: 113/41 Mbit/s vs 110/42 in the
+  // router log), unlike Layer1 max (140), the line's attainable rate.
+  Result getOnlineRate(uint32_t& rxBytesPerSec, uint32_t& txBytesPerSec, uint32_t* maxRx = nullptr,
+                       uint32_t* maxTx = nullptr);
   Result getHostCount(int& out);
   Result getHost(int index, HostEntry& out);
   // n is the WLANConfiguration instance (1, 2, 3...). Which one is the guest

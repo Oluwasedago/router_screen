@@ -35,6 +35,7 @@ struct Snapshot {
   std::string externalIp;
   bool rateValid = false;
   double downMbps = 0, upMbps = 0;
+  double usableDnMbps = 0, usableUpMbps = 0;  // router's usable maximum (online monitor), 0 unknown
   bool haveHosts = false;
   uint32_t hostsVersion = 0;
   std::vector<tr064::HostEntry> hosts;

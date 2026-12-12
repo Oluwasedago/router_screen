@@ -302,8 +302,8 @@ void pollTask(void*) {
       // Prefer the router's own rate (AVM online monitor); fall back to the
       // 32-bit totals (other routers, the mock). The 5690 Pro refreshes its
       // totals only every ~5 s, so totals polled every 2 s jump between 0 and 2.5x.
-      uint32_t rx = 0, tx = 0, rxRate = 0, txRate = 0;
-      const tr064::Result om = g_onlineRateOk ? c.getOnlineRate(rxRate, txRate) : tr064::Result::NoService;
+      uint32_t rx = 0, tx = 0, rxRate = 0, txRate = 0, maxRx = 0, maxTx = 0;
+      const tr064::Result om = g_onlineRateOk ? c.getOnlineRate(rxRate, txRate, &maxRx, &maxTx) : tr064::Result::NoService;
       if (om == tr064::Result::Fault || om == tr064::Result::NoService || om == tr064::Result::BadResponse)
         g_onlineRateOk = false;  // not offered: use the totals from now on
       if (om == tr064::Result::Ok) {
@@ -311,6 +311,8 @@ void pollTask(void*) {
           s.rateValid = true;
           s.downMbps = rxRate * 8.0 / 1e6;
           s.upMbps = txRate * 8.0 / 1e6;
+          s.usableDnMbps = maxRx * 8.0 / 1e6;
+          s.usableUpMbps = maxTx * 8.0 / 1e6;
         });
       } else if (!g_onlineRateOk && c.getTotalBytes(rx, tx) == tr064::Result::Ok) {
         const uint32_t now = millis();
