@@ -12,6 +12,7 @@ const char* const Client::kWanPpp = "urn:dslforum-org:service:WANPPPConnection:1
 const char* const Client::kWanIp = "urn:dslforum-org:service:WANIPConnection:1";
 const char* const Client::kWanCommon = "urn:dslforum-org:service:WANCommonInterfaceConfig:1";
 const char* const Client::kHosts = "urn:dslforum-org:service:Hosts:1";
+const char* const Client::kHostFilter = "urn:dslforum-org:service:X_AVM-DE_HostFilter:1";
 
 std::string Client::wlanService(int n) {
   return "urn:dslforum-org:service:WLANConfiguration:" + std::to_string(n);
@@ -261,6 +262,54 @@ Result Client::getTotalBytes(uint32_t& received, uint32_t& sent) {
   if (r != Result::Ok) return r;
   sent = getU32(a, "NewTotalBytesSent");
   return r;
+}
+
+Result Client::getOnlineRate(uint32_t& rx, uint32_t& tx, uint32_t* maxRx, uint32_t* maxTx) {
+  Args a;
+  const Result r = call(kWanCommon, "X_AVM-DE_GetOnlineMonitor", {{"NewSyncGroupIndex", "0"}}, a);
+  if (r != Result::Ok) return r;
+  // Comma-separated history, newest first: "3225,3273,8717,..."
+  auto first = [&](const char* key) -> uint32_t {
+    const std::string v = get(a, key);
+    return static_cast<uint32_t>(strtoul(v.c_str(), nullptr, 10));
+  };
+  if (get(a, "Newds_current_bps").empty()) return Result::BadResponse;
+  rx = first("Newds_current_bps");
+  tx = first("Newus_current_bps");
+  if (maxRx) *maxRx = getU32(a, "Newmax_ds");
+  if (maxTx) *maxTx = getU32(a, "Newmax_us");
+  return r;
+}
+
+Result Client::getWlanStationCount(int n, int& o) {
+  Args a;
+  const Result r = call(wlanService(n), "GetTotalAssociations", {}, a);
+  if (r == Result::Ok) o = static_cast<int>(getU32(a, "NewTotalAssociations"));
+  return r;
+}
+
+Result Client::getWlanStation(int n, int index, WlanStation& o) {
+  Args a;
+  const Result r =
+      call(wlanService(n), "GetGenericAssociatedDeviceInfo", {{"NewAssociatedDeviceIndex", std::to_string(index)}}, a);
+  if (r != Result::Ok) return r;
+  o.macAddress = get(a, "NewAssociatedDeviceMACAddress");
+  o.ipAddress = get(a, "NewAssociatedDeviceIPAddress");
+  o.signal = static_cast<int>(getU32(a, "NewX_AVM-DE_SignalStrength"));
+  o.speedMbps = static_cast<int>(getU32(a, "NewX_AVM-DE_Speed"));
+  return r;
+}
+
+Result Client::getWanBlocked(const std::string& ip, bool& blocked) {
+  Args a;
+  const Result r = call(kHostFilter, "GetWANAccessByIP", {{"NewIPv4Address", ip}}, a);
+  if (r == Result::Ok) blocked = get(a, "NewDisallow") == "1";
+  return r;
+}
+
+Result Client::setWanBlocked(const std::string& ip, bool block) {
+  Args a;
+  return call(kHostFilter, "DisallowWANAccessByIP", {{"NewIPv4Address", ip}, {"NewDisallow", block ? "1" : "0"}}, a);
 }
 
 Result Client::getHostCount(int& o) {

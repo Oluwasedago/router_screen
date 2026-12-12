@@ -10,7 +10,7 @@
 // Serial commands (115200 baud, newline):
 //   b <0-100>   backlight percent         r <0-3>   display rotation
 //   t <0-7>     touch mapping bits        s         I2C scan
-//   sweep       fade the backlight 0 -> 100 -> 0   h   help
+//   sweep       fade the backlight 0 -> 100 -> 0   i   info   h   help
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
@@ -20,10 +20,12 @@
 
 namespace {
 
-Arduino_DataBus* bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI, LCD_MISO);
+// Arduino_HWSPI (the core's SPIClass): the plain, widely used path. See
+// displayBegin() for the SPI mode the panel needs.
+Arduino_DataBus* bus = new Arduino_HWSPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI, LCD_MISO);
 // Rotation 1 = landscape (480x320). Which way round is up is one of the
 // things to check; rotation 3 is the other landscape option.
-Arduino_GFX* gfx = new Arduino_ST7796(bus, LCD_RST, 1 /* rotation */, true /* IPS */, LCD_NATIVE_W, LCD_NATIVE_H);
+Arduino_ST7796* gfx = new Arduino_ST7796(bus, LCD_RST, 1 /* rotation */, true /* IPS */, LCD_NATIVE_W, LCD_NATIVE_H);
 
 constexpr int kStripH = 40;  // brightness strip at the bottom
 uint8_t g_rotation = 1;
@@ -124,7 +126,51 @@ void sweep() {
 }
 
 void help() {
-  Serial.println("commands: b <0-100> | r <0-3> | t <0-7> | s | sweep | h");
+  Serial.println("commands: b <0-100> | r <0-3> | t <0-7> | s | sweep | i | h");
+}
+
+// Read-only dump of the AXP2101 rail switches and voltage registers.
+uint8_t pmuRead(uint8_t reg) {
+  Wire.beginTransmission(AXP2101_ADDR);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(AXP2101_ADDR, 1) != 1) return 0xEE;
+  return Wire.read();
+}
+
+void pmuDump() {
+  Serial.printf("AXP2101 0x80 DCDC on=0x%02X  0x90 LDO on0=0x%02X  0x91 LDO on1=0x%02X\n", pmuRead(0x80),
+                pmuRead(0x90), pmuRead(0x91));
+  Serial.print("  DCDC1..5 V regs 0x82..0x86:");
+  for (uint8_t r = 0x82; r <= 0x86; ++r) Serial.printf(" %02X", pmuRead(r));
+  Serial.print("\n  ALDO1..4 BLDO1..2 CPUS DLDO1..2 regs 0x92..0x9A:");
+  for (uint8_t r = 0x92; r <= 0x9A; ++r) Serial.printf(" %02X", pmuRead(r));
+  Serial.printf("\n  status 0x00=0x%02X 0x01=0x%02X\n", pmuRead(0x00), pmuRead(0x01));
+}
+
+// The panel's CS is tied low, so it cannot resynchronise after a stray clock
+// edge. Arduino_ST7796 defaults to SPI mode 3 on ESP32 (clock idles high): the
+// clock rising to idle shifts every later byte by one bit and the panel stays
+// blank. Use mode 0 (as Waveshare's ESP-IDF example does) and start the bus
+// before the hardware reset, so any edge from bus setup happens during reset.
+constexpr int32_t kLcdSpiHz = 40000000;
+
+bool displayBegin(int32_t hz, int8_t mode) {
+  bus->begin(hz, mode);
+  g_expanderOk = hw::expanderBegin() && hw::lcdReset();
+  return gfx->begin(hz, mode);
+}
+
+void info() {
+  Serial.printf("chip %s rev %d, %d cores, %lu MHz\n", ESP.getChipModel(), ESP.getChipRevision(), ESP.getChipCores(),
+                static_cast<unsigned long>(ESP.getCpuFreqMHz()));
+  Serial.printf("flash %lu MB, PSRAM %lu KB (free %lu KB)\n",
+                static_cast<unsigned long>(ESP.getFlashChipSize() / 1048576),
+                static_cast<unsigned long>(ESP.getPsramSize() / 1024),
+                static_cast<unsigned long>(ESP.getFreePsram() / 1024));
+  Serial.printf("expander + LCD reset: %s, display: %s, touch: %s\n", g_expanderOk ? "ok" : "FAILED",
+                g_displayOk ? "ok" : "FAILED", g_touchOk ? "ok" : "not found");
+  Serial.printf("rotation %u, screen %dx%d, touch map %u, backlight %d%%\n", g_rotation, gfx->width(), gfx->height(),
+                hw::touchMapping(), hw::backlightGet());
 }
 
 void handleSerial() {
@@ -141,6 +187,18 @@ void handleSerial() {
     if (line == "s") {
       g_i2cCount = hw::i2cScan(Serial, g_i2c, sizeof g_i2c);
       drawInfo();
+    } else if (line == "i") {
+      info();
+    } else if (line == "pmu") {
+      pmuDump();
+    } else if (line == "lcd" || line.startsWith("lcd ")) {
+      // lcd [MHz] [spi mode]: re-run reset + init, e.g. "lcd 20 0"
+      int mhz = -1, mode = -1;
+      sscanf(line.c_str(), "lcd %d %d", &mhz, &mode);
+      g_displayOk = displayBegin(mhz > 0 ? mhz * 1000000 : kLcdSpiHz, mode >= 0 ? mode : SPI_MODE0);
+      Serial.printf("expander + LCD reset: %s, display begin (%d MHz, mode %d): %s\n", g_expanderOk ? "ok" : "FAILED",
+                    mhz, mode, g_displayOk ? "ok" : "FAILED");
+      applyRotation(g_rotation);
     } else if (line == "sweep") {
       sweep();
     } else if (line.startsWith("b ") && arg >= 0) {
@@ -180,10 +238,9 @@ void setup() {
   g_i2cCount = hw::i2cScan(Serial, g_i2c, sizeof g_i2c);
 
   hw::backlightBegin();  // dark until the panel shows something
-  g_expanderOk = hw::expanderBegin() && hw::lcdReset();
+  g_displayOk = displayBegin(kLcdSpiHz, SPI_MODE0);
   Serial.printf("expander + LCD reset: %s\n", g_expanderOk ? "ok" : "FAILED");
 
-  g_displayOk = gfx->begin();
   Serial.printf("display begin: %s\n", g_displayOk ? "ok" : "FAILED");
   g_touchOk = hw::touchBegin();
   Serial.printf("touch: %s\n", g_touchOk ? "ok" : "not found");

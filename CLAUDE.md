@@ -4,12 +4,12 @@ A small ESP32-S3 touch screen that shows the real status of a home router. Read 
 
 ## State
 - Done: UI design + browser simulator (`simulator/index.html`, one HTML file, vanilla JS, example data only).
-- Phase 1 in progress: mock router (`tools/mock_router`, Python, tests pass), read-only probe (`tools/router_probe.py`), TR-064 client (`firmware/lib/tr064`, with an ESP32 `ArduinoTransport`) and model layer (`firmware/lib/model`) in portable C++17 with host tests in `tests/host`. Host tests pass (zig c++ locally, g++ in CI), including against the mock. Both libraries compile for the ESP32-S3 (`firmware/lib/tr064/examples/basic`) but have not run on the board.
-- Router: a FRITZ!Box 5690 Pro (FRITZ!OS 8.03) is on the desk, first setup done (2026-12-04), not yet the live internet router. The probe ran as `screen-user`: 16 of 18 calls OK, guest Wi-Fi is WLANConfiguration 4, guest key readable and resettable, TR-064 reboot timed (see `docs/router-tr064.md`).
-- CI (`.github/workflows/tests.yml`): mock tests, host tests against the mock, and ESP32-S3 compile of the bring-up firmware and the libraries.
-- Phase 2 in progress: `firmware/` builds a bring-up program (display test screen, touch dots, backlight strip, I2C scan, serial commands) using Waveshare's published pins (`firmware/include/board.h`, from their GitHub examples). It builds cleanly; it has NOT been flashed: no board connected yet.
-- Build on Windows from PowerShell, not Git Bash: pioarduino's tool installer refuses MSys/Mingw shells.
-- Board: Waveshare ESP32-S3-Touch-LCD-3.5 (480×320 landscape). Router: FRITZ!Box via TR-064.
+- Done: mock router (`tools/mock_router`), read-only probe (`tools/router_probe.py`), TR-064 client (`firmware/lib/tr064`) and model layer (`firmware/lib/model`) in portable C++17 with host tests in `tests/host` (zig c++ locally, g++ in CI), including against the mock.
+- Router: FRITZ!Box 5690 Pro (FRITZ!OS 8.03), live internet router since 2026-12-12 (DSL, usable 113/41 Mbit/s). TL-WA850RE repeater (2.4 GHz) copies the main SSID. Details in `docs/router-tr064.md`.
+- Board: Waveshare ESP32-S3-Touch-LCD-3.5-C (cased, 480×320 landscape, rotation 1, touch map 5, SPI mode 0) on COM4. The screen app (`firmware/app`, env `home`) runs on it with live data (2026-12-12, PC Claude). The bring-up program (`firmware/src`) stays for hardware checks.
+- CI (`.github/workflows/tests.yml`): mock tests, host tests against the mock, ESP32-S3 builds.
+- Build on Windows from PowerShell, not Git Bash: pioarduino's tool installer refuses MSys/Mingw shells. `pio run -e home -t upload --upload-port COM4`.
+- Network specifics (SSID, router, login, PIN) live only in the git-ignored `firmware/include/secrets.h`; `app/config.h` falls back to `secrets.example.h` so CI builds.
 
 ## Ground rules
 - Never present unverified hardware or router facts as confirmed. Items in `docs/hardware.md` and `docs/router-tr064.md` are expected, not verified, until tested.
@@ -34,11 +34,23 @@ Rules:
 - **Hardware and router facts are only confirmed by a PC session that observed them.** A cloud session marks such facts as documented or assumed.
 
 ## Next work (in order)
-1. Real-router check: done (2026-12-04). Reads OK, guest key reset OK, reboot takes ~72 s and shows HTTP 404 while booting. Still open: anything that needs a live internet line (after switch-over).
-2. PlatformIO project builds and flashes; display, touch, backlight in landscape (verify list in `docs/hardware.md`).
-3. LVGL port of Home with fake data, then a PC simulator.
-4. Wi-Fi + NTP + clock screensaver; then live data and the remaining pages.
+1. Real-router check: done (2026-12-04). Reboot takes ~72 s and shows HTTP 404 while booting. Still open: PPP or IP service on the final line.
+2. Board bring-up: done (2026-12-12). Still open: USB-C side (rotation 1 or 3), PCB revision, IMU interrupt, RTC battery, audio, idle current.
+3. LVGL UI: all pages run on the board. Next: visual polish against the simulator, then a PC simulator.
+4. Wi-Fi + live data: done and verified on the board (2026-12-12). What is in, and how it was checked:
+   - Polls TR-064 every 2 s as `screen-user` (`app/net.cpp`, task on core 0). Speed from `X_AVM-DE_GetOnlineMonitor` (the 5690 Pro refreshes byte totals only every ~5 s); full scale is its usable max (`Newmax_ds/us`, 113/41), not Layer1 max (140).
+   - Home is status-first (mood card) with log-scale speed bars. Long titles step down a font size.
+   - Ping (1.1.1.1, then 8.8.8.8) and a raw DNS query to the router's DNS every 10 s in their own task: 7-11 ms on the board.
+   - Devices: signal bars from WLAN 1-3 associations (`X_AVM-DE_SignalStrength`, 60/35 = 3/2 bars), guest count from WLAN 4. Per-device internet block via `X_AVM-DE_HostFilter` behind the PIN; verified on the PC (IPv4 and IPv6 cut within 3 s, restored on unblock).
+   - Reboot and block need the PIN pad (`REBOOT_PIN`; empty disables reboot; 3 wrong tries lock it). User-verified: PIN pad and lock, guest toggle.
+   - Outage log `app/eventlog.*`: up to 60 events in NVS, Diagnose > Log. Types: line down, internet, DNS, router silent, screen Wi-Fi lost, screen Wi-Fi weak, router restart, reboot from screen.
+   - Wi-Fi: joins the strongest AP with the SSID; re-picks after 2 min below -80 dBm; rejoins after 20 s off Wi-Fi (the stack's own reconnect gave up once when the repeater restarted). The router counts as silent only after 3 failed polls; a weak or lost screen link shows amber "Weak Wi-Fi here" / "Screen off Wi-Fi". On the desk: -78 to -84 dBm from the router, -31 dBm via the repeater.
+   - Settings persist in NVS. Brightness never below 10 %. Saver: Lato clock 168 px with the mood face, backlight max 25 % day / 12 % night, delay the same day and night.
+   - BOOT button: short = clock/wake, 3 s = restart, 10 s = factory reset (settings and log). Coded, not yet pressed by the user.
+   - `tools/make_stickers.py` prints main Wi-Fi stickers (PDF, outside the repo). `docs/print/` has the manual and the button labels.
+5. Next ideas: Wi-Fi setup on the screen instead of `secrets.h`, wake on knock, chime, mount.
 
 ## Open questions
-- On the board: vendor pin map, PCB revision (V1/V2), rotation (1 or 3) and touch mapping, backlight smoothness, IMU interrupt wiring (check on arrival with the bring-up firmware).
-- Router: PPP vs IP connection service on the final line, byte-rate fields with a live line, and the final line's behaviour after switch-over.
+- On the board: PCB revision (V1/V2, label inside the case), final rotation (1 or 3, by mounting), lowest usable backlight level, IMU interrupt wiring (V2 schematic: IMU INT1 and SD card-detect share expander pin 3 through R60, a 0R/NC option; check which is fitted).
+- Router: PPP vs IP connection service on the final line; online-monitor rate not yet compared against a measured transfer.
+- Buttons: BOOT holds and PWR behaviour not yet tried by the user; exact button positions on the case.

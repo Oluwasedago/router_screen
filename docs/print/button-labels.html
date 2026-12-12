@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Router screen labels</title>
+<style>
+  /* Real size. Print at 100 % ("Actual size"), not "Fit to page".
+     The board is 92.4 x 61 mm, so the cards are 86 x 56 mm and fit on its back. */
+  @page { size: A4; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font: 9pt/1.3 "Segoe UI", Arial, sans-serif; color: #111; margin: 0; }
+  h1 { font-size: 13pt; margin: 0 0 1mm; }
+  .hint { color: #444; margin: 0 0 3mm; max-width: 175mm; }
+  h2 { font-size: 9.5pt; margin: 5mm 0 2mm; color: #333; }
+  .row { display: flex; flex-wrap: wrap; gap: 3mm; align-items: flex-start; }
+  .cut { outline: 0.3pt dashed #888; outline-offset: 1mm; }
+  /* check bar */
+  .ruler { position: relative; width: 50mm; height: 3mm; border-bottom: 0.4pt solid #111; }
+  .ruler i { position: absolute; bottom: 0; width: 0; height: 3mm; border-left: 0.4pt solid #111; }
+  .ruler-l { font-size: 7.5pt; color: #444; margin-top: 0.8mm; }
+  /* button tags */
+  .t { color: #fff; font-weight: 800; letter-spacing: .03em; border-radius: 0.8mm;
+       display: flex; align-items: center; justify-content: center; }
+  .xs { width: 9mm; height: 4mm; font-size: 5.6pt; }
+  .sm { width: 12mm; height: 5mm; font-size: 7pt; }
+  .rst { background: #c62828; } .boot { background: #1f5fbf; } .pwr { background: #333; }
+  /* cards, real size */
+  .card { width: 86mm; height: 56mm; border: 0.6pt solid #111; border-radius: 2.5mm;
+          padding: 2.4mm 2.8mm; overflow: hidden; }
+  .card h3 { margin: 0 0 1.4mm; font-size: 10pt; }
+  .card table { border-collapse: collapse; width: 100%; }
+  .card td { padding: 1mm 0.6mm; vertical-align: top; border-top: 0.3pt solid #bbb; font-size: 7.9pt; line-height: 1.28; }
+  .card td:first-child { white-space: nowrap; width: 19mm; }
+  .k { display: inline-block; color: #fff; font-weight: 800; border-radius: 0.6mm; padding: 0 1mm; font-size: 7.2pt; }
+  .foot { font-size: 7pt; color: #444; margin-top: 0.8mm; }
+  .dot { display: inline-block; width: 2.6mm; height: 2.6mm; border-radius: 50%; vertical-align: -0.3mm; margin-right: 0.8mm; }
+  .g { background: #2fbf71; } .y { background: #e8b52a; } .o { background: #f08a24; } .r { background: #e5484d; } .b { background: #4b8bf5; }
+</style>
+</head>
+<body>
+<h1>Router screen labels (real size)</h1>
+<p class="hint">Print at <b>100 % / "Actual size"</b> and turn off "Fit to page". Check: the bar below must measure exactly 5 cm. Cut along the dashed lines; put clear tape over the labels so they last.</p>
+<div class="ruler"><i style="left:0mm"></i><i style="left:10mm"></i><i style="left:20mm"></i><i style="left:30mm"></i><i style="left:40mm"></i><i style="left:50mm"></i></div>
+<div class="ruler-l">50 mm, marks every 10 mm</div>
+
+<h2>Button tags: stick right next to each button (spares included)</h2>
+<div class="row">
+  <div class="t xs rst cut">RST</div><div class="t xs boot cut">BOOT</div><div class="t xs pwr cut">PWR</div>
+  <div class="t xs rst cut">RST</div><div class="t xs boot cut">BOOT</div><div class="t xs pwr cut">PWR</div>
+  <div class="t sm rst cut">RST</div><div class="t sm boot cut">BOOT</div><div class="t sm pwr cut">PWR</div>
+  <div class="t sm rst cut">RST</div><div class="t sm boot cut">BOOT</div><div class="t sm pwr cut">PWR</div>
+</div>
+
+<h2>Cards for the back of the screen (86 × 56 mm)</h2>
+<div class="row">
+  <div class="card cut">
+    <h3>Screen buttons</h3>
+    <table>
+      <tr><td><span class="k rst">RST</span> red</td><td><b>Screen frozen?</b> Press once. Restarts at once, settings kept.</td></tr>
+      <tr><td><span class="k boot">BOOT</span> blue</td><td>Press once: clock / wake. Hold 3 s: restart. Hold 10 s: reset settings and log.</td></tr>
+      <tr><td><span class="k pwr">PWR</span> black</td><td>Hold to switch off, press to switch on.</td></tr>
+      <tr><td>Router down?</td><td>Actions &rsaquo; Reboot router (PIN), or unplug the router for 10 s.</td></tr>
+    </table>
+    <div class="foot">"Weak Wi-Fi here" = only the screen is affected; the internet is probably fine.</div>
+  </div>
+
+  <div class="card cut">
+    <h3>What the screen says</h3>
+    <table>
+      <tr><td><span class="dot g"></span>All good</td><td>Internet OK.</td></tr>
+      <tr><td><span class="dot y"></span>A bit slow</td><td>Slow answers. Wait; see Diagnose if it stays.</td></tr>
+      <tr><td><span class="dot o"></span>No internet</td><td>Router fine, provider line down. Wait 5 min, then reboot router.</td></tr>
+      <tr><td><span class="dot o"></span>Weak Wi-Fi</td><td>Only the screen's signal. Move it closer.</td></tr>
+      <tr><td><span class="dot r"></span>Router silent</td><td>Router not answering. Check its lights; unplug 10 s.</td></tr>
+      <tr><td><span class="dot b"></span>Rebooting</td><td>Wait about 1&frac12; min.</td></tr>
+    </table>
+  </div>
+
+  <div class="card cut">
+    <h3>Screen buttons</h3>
+    <table>
+      <tr><td><span class="k rst">RST</span> red</td><td><b>Screen frozen?</b> Press once. Restarts at once, settings kept.</td></tr>
+      <tr><td><span class="k boot">BOOT</span> blue</td><td>Press once: clock / wake. Hold 3 s: restart. Hold 10 s: reset settings and log.</td></tr>
+      <tr><td><span class="k pwr">PWR</span> black</td><td>Hold to switch off, press to switch on.</td></tr>
+      <tr><td>Router down?</td><td>Actions &rsaquo; Reboot router (PIN), or unplug the router for 10 s.</td></tr>
+    </table>
+    <div class="foot">"Weak Wi-Fi here" = only the screen is affected; the internet is probably fine.</div>
+  </div>
+
+  <div class="card cut">
+    <h3>What the screen says</h3>
+    <table>
+      <tr><td><span class="dot g"></span>All good</td><td>Internet OK.</td></tr>
+      <tr><td><span class="dot y"></span>A bit slow</td><td>Slow answers. Wait; see Diagnose if it stays.</td></tr>
+      <tr><td><span class="dot o"></span>No internet</td><td>Router fine, provider line down. Wait 5 min, then reboot router.</td></tr>
+      <tr><td><span class="dot o"></span>Weak Wi-Fi</td><td>Only the screen's signal. Move it closer.</td></tr>
+      <tr><td><span class="dot r"></span>Router silent</td><td>Router not answering. Check its lights; unplug 10 s.</td></tr>
+      <tr><td><span class="dot b"></span>Rebooting</td><td>Wait about 1&frac12; min.</td></tr>
+    </table>
+  </div>
+</div>
+</body>
+</html>

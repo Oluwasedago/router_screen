@@ -80,8 +80,13 @@ It lists every service, runs each read call above (never reconnect, reboot or pa
 - **Rebooting** is detected from `NewUpTime` going down, plus the screen's own reboot command.
 - **Auth**: HTTP digest (MD5, qop=auth). A nonce may expire at any time; the client then retries once with the fresh challenge.
 
+## Used with the live line (2026-12-12)
+- **Online monitor** (`WANCommonInterfaceConfig:1` `X_AVM-DE_GetOnlineMonitor`, `NewSyncGroupIndex` 0): `Newds_current_bps` / `Newus_current_bps` are comma lists, newest first, read as bytes/s (AVM documentation); `Newmax_ds` / `Newmax_us` give the usable line rate (113 / 41 Mbit/s here, against 140 Layer1 max and a provider bitrate of 109.9 / 42.3 in the router log). The firmware uses this instead of the byte totals, which the 5690 Pro refreshes only every ~5 s. Readings are plausible; not compared against a measured transfer.
+- **Associated stations**: `WLANConfiguration:1-4` `GetTotalAssociations` and `GetGenericAssociatedDeviceInfo` give `NewAssociatedDeviceIPAddress` and `NewX_AVM-DE_SignalStrength` (0-100). WLAN 4 gives the guest count.
+- **Host filter** (`X_AVM-DE_HostFilter:1`): `GetWANAccessByIP` and `DisallowWANAccessByIP` (`NewDisallow` 1/0). Tested from the PC: IPv4 and IPv6 blocked within 3 s, restored on unblock. `screen-user` is allowed to set it.
+- **Ping and DNS**: not TR-064; the screen pings 1.1.1.1 (8.8.8.8 fallback) and sends a raw DNS query to the DNS server the router hands out. 7-11 ms on the board.
+
 ## Open questions
-- Whether byte-rate fields are available, or counters must be sampled and differenced (the firmware assumes the latter). The cloud PR #1 notes cite AVM's documentation saying the online-monitor `_bps` fields are really bytes/s; not checked here.
 - Which service the 5690 Pro reports as connected (PPP or IP) depends on the line it ends up on.
 
 ## Mock router

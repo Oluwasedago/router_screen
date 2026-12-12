@@ -1,31 +1,34 @@
-# UI spec (matches simulator/index.html)
+# UI spec
 
-Screen: 480×320 landscape. Left rail 60 px (5 pages), top bar 36 px, content padding 14 px.
+Screen: 480×320 landscape. Left rail 60 px (5 pages), top bar 36 px, content padding 14 px. The simulator (`simulator/index.html`) holds the original design; where the board firmware has moved on, this file describes the firmware.
 
 ## Pages
 | Page | Content |
 |---|---|
-| Home | Two arc gauges (download orange, upload plum), status strip with mood face, three chips (devices, latency, radios). Top bar shows Wi-Fi name and guest name. |
-| Devices | 14 per page, two columns × 7 rows, pager if more. Away devices dimmed and sorted last. |
-| Diagnose | Verdict line + chain: This screen, Router, Line, Internet, DNS. Each node ok / warning / bad / unknown. |
-| Actions | Reconnect, Reboot (hold 1.5 s), Guest Wi-Fi (opens page), Screensaver now. Guest page: name, password, QR (`WIFI:T:WPA;S:..;P:..;;`), on/off, new password (hold 1.5 s). |
-| Settings | Brightness, Smileys, Dark theme, Clock saver, Auto-dim, Night window, Wake on knock, Wake on alert, Chime; sub-pages Speed, Router, Screen. |
-| Screensaver | Big clock, date, live mood face, status pill. First touch only wakes. |
+| Home | Status card first: mood face, large title (steps down a size rather than cutting), one line of detail, chips PING / DEVICES / WI-FI. Below: "SPEED NOW" with download and upload bars on a log scale, full bar = the usable line rate. Top bar shows the Wi-Fi name and guest name with an on/off ring badge. |
+| Devices | 12 per page, two columns × 6 rows, pager if more. Signal bars, away devices dimmed and sorted last. Blocked devices have a red border. Tap a device: details and Block / Allow internet (PIN). |
+| Diagnose | Verdict line + chain: This screen, Router, Line, Internet, DNS. Green tick / warning / bad / unknown. "Log (n)" opens the outage log (hold to clear). |
+| Actions | Reconnect, Reboot router (PIN pad), Guest Wi-Fi (opens page), Screensaver now. Guest page: name, password, QR (`WIFI:T:WPA;S:..;P:..;;`), on/off, new password (hold). |
+| Settings | Brightness (10-100 %), Smileys, Dark theme, Clock saver, Saver after (15 s - 10 min, same day and night), Auto-dim, Night window, Wake on knock, Wake on alert, Chime; sub-pages Speed, About router, About screen. |
+| Screensaver | Lato clock 168 px, date, mood face and status line, centred. Backlight at most 25 % by day and 12 % at night. First touch only wakes. |
+
+## PIN pad
+Needed for reboot and device block when `REBOOT_PIN` is set. Three wrong tries lock it for 60 s, doubling each time.
+
+## Buttons
+BOOT short press: clock screen or wake. Hold 3 s: restart. Hold 10 s: factory reset (settings and log). RST and BOOT+RST are hardware functions.
 
 ## Palette
 Day: bg `#F2F5F9`, card `#FFFFFF`, ink `#3C1E3B`, accent orange `#FC7F22`, plum `#542B53`, track `#B8CEDD`, ok `#2E9E6B`, warn `#E8B31F`, bad `#D6455D`, info `#5B8DB8`.
 Dark/night: bg `#1A0D1C`, card `#2A1A2C`, ink `#F6EFF6`, orange `#FF8F3D`, plum-light `#CDAACB`, track `#41294A`, ok `#4CD697`, bad `#FF7A8F`.
 
-## Gauges
-270° arc, start lower-left (135°), clockwise. Non-linear scale with 5 marks, e.g. 0/10/25/50/100. Top of scale = smallest "nice" ceiling ≥ max(router-reported line rate, peak seen) in Auto, or the chosen plan in Manual. Ceilings and marks are the `CEIL` table in the simulator. Values are live traffic from router counters, not a speed test.
-
 ## Moods
-happy, meh, worried, down, rebooting. Change only after 3 agreeing samples. Colours: ok / warn / orange / bad / info.
+happy (All good), meh (A bit slow), worried (No internet), down (Router not answering), rebooting. Change only after 3 agreeing samples. A weak or lost screen link overrides the title in amber: "Weak Wi-Fi here", "Screen off Wi-Fi", "Joining Wi-Fi...".
 
 ## Power states (simulator planning figures, not measurements)
 | State | Backlight | CPU | Poll |
 |---|---|---|---|
 | Active | user brightness (night: night level) | 240 MHz | 2 s |
-| Clock saver | dim level (night: a third of night level) | 80 MHz | 5 s |
+| Clock saver | 25 % day / 12 % night, never above the user level | 80 MHz | 5 s |
 | Off | 0 | 80 MHz, light sleep | 15 s |
-Defaults: dim after 30 s (night: 15 s), off after 120 s if clock saver is off, night window 22:00–06:30. Power model: core 0.50 / 0.32 / 0.22 W + backlight up to 0.45 W. Replace with measured values.
+Power model: core 0.50 / 0.32 / 0.22 W + backlight up to 0.45 W. Replace with measured values.

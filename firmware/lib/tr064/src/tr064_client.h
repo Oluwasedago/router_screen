@@ -52,6 +52,13 @@ struct HostEntry {
   bool active = false;
 };
 
+// A station on one Wi-Fi network (WLANConfiguration GetGenericAssociatedDeviceInfo).
+struct WlanStation {
+  std::string macAddress, ipAddress;
+  int signal = 0;      // X_AVM-DE_SignalStrength, 0..100 (FRITZ!OS 8.03)
+  int speedMbps = 0;   // X_AVM-DE_Speed
+};
+
 struct WlanInfo {
   std::string ssid, status;
   bool enabled = false;
@@ -84,13 +91,29 @@ class Client {
   Result getLinkProperties(LinkProperties& out);
   // Standard 32-bit counters: they wrap, so compute rates with RateMeter.
   Result getTotalBytes(uint32_t& received, uint32_t& sent);
+  // AVM extension: the router's own current rate in bytes per second (newest of
+  // its 5 s samples). Smoother than the totals, which a 5690 Pro only refreshes
+  // about every 5 s (2026-12-12: polling them every 2 s mostly read zero deltas).
+  // maxRx/maxTx (optional): the usable maximum in bytes/s (Newmax_ds/us); on DSL
+  // close to the provider's bitrate (2026-12-12: 113/41 Mbit/s vs 110/42 in the
+  // router log), unlike Layer1 max (140), the line's attainable rate.
+  Result getOnlineRate(uint32_t& rxBytesPerSec, uint32_t& txBytesPerSec, uint32_t* maxRx = nullptr,
+                       uint32_t* maxTx = nullptr);
   Result getHostCount(int& out);
   Result getHost(int index, HostEntry& out);
   // n is the WLANConfiguration instance (1, 2, 3...). Which one is the guest
   // network depends on the router model: see kGuestWlan.
   Result getWlanInfo(int n, WlanInfo& out);
   Result getWlanPassphrase(int n, std::string& out);
+  // Devices connected to Wi-Fi network n (count, then one by index).
+  Result getWlanStationCount(int n, int& out);
+  Result getWlanStation(int n, int index, WlanStation& out);
   Result setWlanPassphrase(int n, const std::string& passphrase);
+  // Per-device internet block (X_AVM-DE_HostFilter, by IPv4 address). The device
+  // stays on the LAN/Wi-Fi but gets no internet, IPv4 and IPv6 (5690 Pro,
+  // FRITZ!OS 8.03: took effect within 3 s, screen-user may set it; 2026-12-12).
+  Result getWanBlocked(const std::string& ip, bool& blocked);
+  Result setWanBlocked(const std::string& ip, bool block);
   Result reconnect();  // ForceTermination on the remembered WAN connection service
   Result reboot();     // DeviceConfig Reboot (needs its own user right)
 
@@ -108,6 +131,7 @@ class Client {
   static const char* const kWanIp;
   static const char* const kWanCommon;
   static const char* const kHosts;
+  static const char* const kHostFilter;
   static std::string wlanService(int n);
 
  private:
