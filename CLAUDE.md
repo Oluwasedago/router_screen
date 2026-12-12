@@ -3,7 +3,7 @@
 A small ESP32-S3 touch screen that shows the real status of a home router. Read this first, then `docs/`.
 
 ## State
-- Done: UI design + browser simulator (`simulator/index.html`, one HTML file, vanilla JS, example data only).
+- Done: UI design prototype in the browser (`simulator/index.html`, example data only). The firmware has moved on from it; the real UI is rendered on the PC by `tools/ui_render` (demo data from `firmware/app/demo.cpp`), which also makes the README screenshots.
 - Done: mock router (`tools/mock_router`), read-only probe (`tools/router_probe.py`), TR-064 client (`firmware/lib/tr064`) and model layer (`firmware/lib/model`) in portable C++17 with host tests in `tests/host` (zig c++ locally, g++ in CI), including against the mock.
 - Router: FRITZ!Box 5690 Pro (FRITZ!OS 8.03), live internet router since 2026-12-12 (DSL, usable 113/41 Mbit/s). TL-WA850RE repeater (2.4 GHz) copies the main SSID. Details in `docs/router-tr064.md`.
 - Board: Waveshare ESP32-S3-Touch-LCD-3.5-C (cased, 480×320 landscape, rotation 1, touch map 5, SPI mode 0) on COM4. The screen app (`firmware/app`, env `home`) runs on it with live data (2026-12-12, PC Claude). The bring-up program (`firmware/src`) stays for hardware checks.
@@ -15,7 +15,7 @@ A small ESP32-S3 touch screen that shows the real status of a home router. Read 
 - Never present unverified hardware or router facts as confirmed. Items in `docs/hardware.md` and `docs/router-tr064.md` are expected, not verified, until tested.
 - No secrets in git. Real values go in `firmware/include/secrets.h` (ignored). Keep example data anonymous.
 - The gauges show live traffic from router counters, not a speed test (the ESP32 cannot saturate a fast line).
-- Match the UI to `docs/ui-spec.md` and the simulator.
+- Match the UI to `docs/ui-spec.md`. Check UI changes with `python tools/ui_render/build.py` (no board needed) before flashing; publish only demo-mode images, never live ones (real names and addresses).
 
 ## Working across Claude sessions
 Two kinds of Claude work on this repo. Before starting, each one fetches, checks open PRs and branches on GitHub, and does not redo work that exists there. PR #1 was the same Phase 1 work done twice because local commits had not been pushed.
@@ -23,7 +23,7 @@ Two kinds of Claude work on this repo. Before starting, each one fetches, checks
 | PC Claude (Claude Code on the user's Windows PC, optionally with Claude in Chrome) | Cloud Claude (claude.ai / Claude Code on the web) |
 |---|---|
 | Anything on the home network: router probe, router web UI and settings | Code and docs that the PC tests and the mock can check |
-| The board: flashing, serial monitor, the `docs/hardware.md` checklist | LVGL screens against the simulator, refactors, new tests |
+| The board: flashing, serial monitor, the `docs/hardware.md` checklist | LVGL screens checked with `tools/ui_render`, refactors, new tests |
 | Browser tasks (needs `claude --chrome`) | Reviewing PRs and CI results |
 | Windows builds (PlatformIO from PowerShell) | No LAN, no USB, no ESP32 toolchain; relies on CI for board builds |
 
@@ -36,7 +36,7 @@ Rules:
 ## Next work (in order)
 1. Real-router check: done (2026-12-04). Reboot takes ~72 s and shows HTTP 404 while booting. Still open: PPP or IP service on the final line.
 2. Board bring-up: done (2026-12-12). Still open: USB-C side (rotation 1 or 3), PCB revision, IMU interrupt, RTC battery, audio, idle current.
-3. LVGL UI: all pages run on the board. Next: visual polish against the simulator, then a PC simulator.
+3. LVGL UI: all pages run on the board. `tools/ui_render` renders them on the PC (also in CI). Next: an interactive PC simulator.
 4. Wi-Fi + live data: done and verified on the board (2026-12-12). What is in, and how it was checked:
    - Polls TR-064 every 2 s as `screen-user` (`app/net.cpp`, task on core 0). Speed from `X_AVM-DE_GetOnlineMonitor` (the 5690 Pro refreshes byte totals only every ~5 s); full scale is its usable max (`Newmax_ds/us`, 113/41), not Layer1 max (140).
    - Home is status-first (mood card) with log-scale speed bars. Long titles step down a font size.

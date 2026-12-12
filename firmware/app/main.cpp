@@ -7,10 +7,14 @@
 #include <Preferences.h>
 #include <Wire.h>
 #include <esp_heap_caps.h>
+
+#include <algorithm>
+#include <cmath>
 #include <lvgl.h>
 #include <time.h>
 
 #include "board.h"
+#include "demo.h"
 #include "hw.h"
 #include "model.h"
 #include "net.h"
@@ -37,7 +41,17 @@ bool displayBegin() {
   return gfx->begin(kLcdSpiHz, SPI_MODE0) && reset;
 }
 
+// Screenshot copy (serial `shot`): a full frame in PSRAM, filled by flush()
+// only once a shot was asked for.
+uint16_t* g_shotBuf = nullptr;
+
 void flush(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
+  if (g_shotBuf) {
+    const int w = lv_area_get_width(a);
+    const uint16_t* src = reinterpret_cast<const uint16_t*>(px);
+    for (int y = a->y1; y <= a->y2; ++y, src += w)
+      if (y >= 0 && y < kH) memcpy(g_shotBuf + y * kW + a->x1, src, w * 2);
+  }
   gfx->draw16bitRGBBitmap(a->x1, a->y1, reinterpret_cast<uint16_t*>(px), lv_area_get_width(a),
                           lv_area_get_height(a));
   lv_display_flush_ready(disp);
@@ -111,14 +125,11 @@ void fillAbout() {
   std::string line = "not reported";
   if (g_n.haveLink) {
     line = g_n.link.accessType.empty() ? std::string("line") : g_n.link.accessType;
-    line += " - " + g_n.link.physicalLinkStatus;
+    line += " " + g_n.link.physicalLinkStatus;
     if (g_n.link.downstreamMaxBitRate)
-      line += " - " + std::to_string(lineMbps(g_n.link.downstreamMaxBitRate, 0)) + "/" +
-              std::to_string(lineMbps(g_n.link.upstreamMaxBitRate, 0)) + " Mbit/s max";
+      line += ", max " + std::to_string(lineMbps(g_n.link.downstreamMaxBitRate, 0)) + "/" +
+              std::to_string(lineMbps(g_n.link.upstreamMaxBitRate, 0));
   }
-  char scale[48];
-  snprintf(scale, sizeof scale, "%s - %d/%d", g_st.speedAuto ? "auto" : "plan",
-           model::scaleFor(g_st.home.downBase).top, model::scaleFor(g_st.home.upBase).top);
   std::string wifi = g_st.ssid.empty() ? "-" : g_st.ssid;
   if (g_st.guestKnown && g_st.guestOn) wifi += " + guest";
   const uint32_t ago = g_n.lastOkMs ? (millis() - g_n.lastOkMs) / 1000 : 0;
@@ -128,13 +139,13 @@ void fillAbout() {
       {"Uptime", have && g_n.routerReachable ? uptimeText(i.uptimeSeconds) : "-"},
       {"Line", line},
       {"Usable speed", g_st.lineKnown && g_n.usableDnMbps > 1
-                           ? std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp) + " Mbit/s (the gauges' line mark)"
+                           ? std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp) + " Mbit/s"
                            : std::string("not reported")},
       {"Internet", g_n.haveWan ? g_n.wan.connectionStatus : "-"},
       {"WAN address", g_n.externalIp.empty() ? "none" : g_n.externalIp},
       {"Router address", ROUTER_HOST},
       {"Wi-Fi", wifi},
-      {"Gauge scale", scale},
+      {"Speed bars", "log scale to usable"},
       {"Ping", !g_n.checksRun ? std::string("not run yet") : g_n.internetOk ? std::to_string(g_n.pingMs) + " ms (1.1.1.1)" : std::string("no answer")},
       {"DNS", !g_n.checksRun ? std::string("not run yet") : g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms (router)" : std::string("no answer")},
       {"Last answer", g_n.lastOkMs ? (ago < 5 ? std::string("just now") : std::to_string(ago) + " s ago") : "never"}};
@@ -142,7 +153,7 @@ void fillAbout() {
   char rssi[24];
   snprintf(rssi, sizeof rssi, "%d dBm", g_n.rssi);
   g_st.aboutScreen = {{"Board", "Waveshare ESP32-S3 3.5\" (-C)"},
-                      {"Firmware", "v0.2 - live data"},
+                      {"Firmware", "v0.3"},
                       {"Address", g_n.wifiUp ? g_n.ip : "not connected"},
                       {"Wi-Fi signal", g_n.wifiUp ? rssi : "-"},
                       {"Time source", g_n.timeValid ? "NTP - synced" : "none yet (no internet)"},
@@ -347,11 +358,11 @@ void applySnapshot(uint32_t now) {
           h.saverStatus = "Joining Wi-Fi...";
         } else if (!g_n.wifiUp) {
           h.title = "Screen off Wi-Fi";
-          h.moodSub = "This screen can't hold the Wi-Fi here" + sig + ". The network is probably fine.";
+          h.moodSub = "This screen lost the Wi-Fi" + sig + ". The network is probably fine.";
           h.saverStatus = "Screen off Wi-Fi";
         } else {
           h.title = "Weak Wi-Fi here";
-          h.moodSub = "This screen's signal is weak" + sig + ". The router is probably fine - move the screen closer.";
+          h.moodSub = "Weak signal at this screen" + sig + ". The router is probably fine.";
           h.saverStatus = "Weak Wi-Fi here";
         }
         break;
@@ -510,6 +521,57 @@ void logStatus(uint32_t now) {
 
 void saveSettingsIfDue(uint32_t now);
 
+// ---- Demo mode (serial `demo <scene>`, data in demo.cpp) ----
+int g_demo = 0;  // 0 = live data
+
+// ---- Serial commands: demo <scene|off>, page <name>, shot ----
+void sendShot() {
+  if (!g_shotBuf) g_shotBuf = static_cast<uint16_t*>(heap_caps_malloc(kW * kH * 2, MALLOC_CAP_SPIRAM));
+  if (!g_shotBuf) {
+    Serial.println("SHOT FAILED no memory");
+    return;
+  }
+  lv_obj_invalidate(lv_screen_active());
+  lv_obj_invalidate(lv_layer_top());
+  lv_refr_now(nullptr);
+  Serial.printf("\nSHOT %d %d\n", kW, kH);
+  const uint8_t* b = reinterpret_cast<const uint8_t*>(g_shotBuf);
+  for (size_t off = 0, n = kW * kH * 2; off < n; off += 2048) Serial.write(b + off, std::min<size_t>(2048, n - off));
+  Serial.println("\nENDSHOT");
+}
+
+void runCommand(const std::string& c) {
+  if (c.rfind("demo", 0) == 0) {
+    const std::string arg = c.size() > 5 ? c.substr(5) : "happy";
+    const int scene = demo::sceneFor(arg.c_str());
+    if (scene < 0) {
+      Serial.println("demo: happy slow nointernet weak down reboot off");
+      return;
+    }
+    g_demo = scene;
+    g_structSig.clear();
+    ui::rebuild();
+    Serial.printf("demo %s\n", demo::kScenes[scene]);
+  } else if (c.rfind("page ", 0) == 0) {
+    Serial.println(ui::showPage(c.c_str() + 5) ? "page ok" : "page unknown");
+  } else if (c == "shot") {
+    sendShot();
+  }
+}
+
+void pollSerial() {
+  static std::string line;
+  while (Serial.available()) {
+    const char ch = static_cast<char>(Serial.read());
+    if (ch == '\n' || ch == '\r') {
+      if (!line.empty()) runCommand(line);
+      line.clear();
+    } else if (line.size() < 40) {
+      line += ch;
+    }
+  }
+}
+
 void tick() {
   static uint32_t lastSnap = 0, lastStep = 0;
   const uint32_t now = millis();
@@ -517,8 +579,12 @@ void tick() {
     lastSnap = now;
     g_n = net::snapshot();
     updateClock();
-    applySnapshot(now);
-    logStatus(now);
+    if (g_demo) {
+      demo::fill(g_st, g_demo, now, g_tgtDn, g_tgtUp);
+    } else {
+      applySnapshot(now);
+      logStatus(now);
+    }
     saveSettingsIfDue(now);
   }
   if (now - lastStep < 50) return;
@@ -705,6 +771,7 @@ void setup() {
 }
 
 void loop() {
+  pollSerial();
   pollButton(millis());
   tick();
   ui::tick(millis());

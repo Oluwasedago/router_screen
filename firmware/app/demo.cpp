@@ -1,0 +1,145 @@
+// Demo mode: anonymous example data for screenshots and videos (serial
+// `demo <scene>` on the board, tools/ui_render on the PC). No real names,
+// addresses or keys. Portable: no Arduino code.
+#include "demo.h"
+
+#include <cmath>
+#include <cstring>
+
+namespace demo {
+
+const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot"};
+
+int sceneFor(const char* name) {
+  for (int i = 0; i < kSceneCount; ++i)
+    if (!strcmp(name, kScenes[i])) return i;
+  return -1;
+}
+
+void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_tgtUp) {
+  using model::Check;
+  using model::Mood;
+  ui::HomeData& h = g_st.home;
+  g_st.ssid = "Home Wi-Fi";
+  g_st.guestKnown = true;
+  g_st.guestOn = true;
+  g_st.guestSsid = "Home Guest";
+  g_st.guestPw = "sunny-mango-42";
+  g_st.guestCount = 2;
+  g_st.routerStale = g_demo == 5;
+  g_st.screenIp = "192.168.178.22";
+  g_st.lineKnown = true;
+  g_st.lineDn = 113;
+  g_st.lineUp = 41;
+  struct D { const char* n; const char* c; ui::DevIcon i; uint8_t s; bool away; };
+  static const D devs[] = {
+      {"Living room TV", "Wi-Fi - 192.168.178.40", ui::DevIcon::Monitor, 3, false},
+      {"Work laptop", "Wi-Fi - 192.168.178.41", ui::DevIcon::Monitor, 3, false},
+      {"Ada's phone", "Wi-Fi - 192.168.178.42", ui::DevIcon::Tablet, 2, false},
+      {"Kitchen tablet", "Wi-Fi - 192.168.178.43", ui::DevIcon::Tablet, 2, false},
+      {"Desktop PC", "LAN - 192.168.178.20", ui::DevIcon::Monitor, 0, false},
+      {"Repeater", "LAN - 192.168.178.32", ui::DevIcon::Wifi, 0, false},
+      {"Printer", "Wi-Fi - 192.168.178.44", ui::DevIcon::Drive, 1, false},
+      {"Router screen", "Wi-Fi - 192.168.178.22", ui::DevIcon::Monitor, 3, false},
+      {"Doorbell", "Wi-Fi - 192.168.178.45", ui::DevIcon::Bell, 2, false},
+      {"Smart plug", "Wi-Fi - 192.168.178.46", ui::DevIcon::Plug, 1, false},
+      {"Game console", "LAN - 192.168.178.21", ui::DevIcon::Loop, 0, true},
+      {"Old phone", "Wi-Fi", ui::DevIcon::Tablet, 0, true}};
+  g_st.devices.clear();
+  for (const auto& d : devs) {
+    ui::Device x{d.n, d.c, d.i, d.s, d.away};
+    const char* ip = strstr(d.c, "192.");
+    x.ip = ip ? ip : "";
+    x.blocked = !strcmp(d.n, "Game console");
+    g_st.devices.push_back(x);
+  }
+  g_st.devicesNote = "from the router";
+  h.devices = 10;
+  h.radiosOn = 4;
+  h.radiosTotal = 4;
+  h.title.clear();
+  // Live-looking usage: a slow swell between light and busy.
+  const double t = now / 1000.0;
+  g_tgtDn = g_demo == 3 || g_demo >= 5 ? 0 : 18 + 14 * sin(t / 3.0) + 4 * sin(t * 1.7);
+  g_tgtUp = g_demo == 3 || g_demo >= 5 ? 0 : 2.5 + 1.5 * sin(t / 2.3);
+  for (int i = 0; i < 5; ++i) g_st.check[i] = Check::Ok;
+  const char* ok[5] = {"Wi-Fi OK", "answers", "113/41", "9 ms", "11 ms"};
+  for (int i = 0; i < 5; ++i) g_st.checkText[i] = ok[i];
+  g_st.verdict = "Everything is working: screen, router, line, internet and DNS.";
+  g_st.checkedAt = "checked just now";
+  h.latencyMs = 9;
+  switch (g_demo) {
+    case 2:
+      h.mood = Mood::Meh;
+      h.latencyMs = 180;
+      h.moodSub = "Internet is slow - ping 180 ms";
+      h.saverStatus = "Slow - 180 ms";
+      g_st.check[3] = Check::Warn;
+      g_st.checkText[3] = "180 ms";
+      g_st.verdict = "Everything works, but the internet answers slowly. Heavy use in the house, or a busy line.";
+      break;
+    case 3:
+      h.mood = Mood::Worried;
+      h.latencyMs = -1;
+      h.moodSub = "Router is fine, the line is not (Disconnected) - 3:12";
+      h.saverStatus = "No internet - 3:12";
+      g_st.check[2] = Check::Bad;
+      g_st.checkText[2] = "Disconnected";
+      g_st.check[3] = g_st.check[4] = Check::Unknown;
+      g_st.checkText[3] = g_st.checkText[4] = "no route";
+      g_st.verdict = "The router is fine but has no internet connection. If a line is connected, try Reconnect; "
+                     "if it stays down, call your provider.";
+      break;
+    case 4:
+      h.mood = Mood::Worried;
+      h.title = "Weak Wi-Fi here";
+      h.latencyMs = -1;
+      h.moodSub = "Weak signal at this screen (-83 dBm). The router is probably fine.";
+      h.saverStatus = "Weak Wi-Fi here";
+      break;
+    case 5:
+      h.mood = Mood::Down;
+      h.latencyMs = -1;
+      h.devices = h.radiosOn = -1;
+      h.moodSub = "Last answer 0:42 ago";
+      h.saverStatus = "Router silent";
+      g_st.check[1] = Check::Bad;
+      g_st.checkText[1] = "no answer";
+      for (int i = 2; i < 5; ++i) g_st.check[i] = Check::Unknown, g_st.checkText[i] = "unknown";
+      g_st.verdict = "The router is not answering. Check its power and the Wi-Fi link to this screen.";
+      break;
+    case 6:
+      h.mood = Mood::Rebooting;
+      h.latencyMs = -1;
+      h.moodSub = "Back in about 0:48";
+      h.saverStatus = "Rebooting...";
+      g_st.check[1] = Check::Warn;
+      g_st.checkText[1] = "restarting";
+      for (int i = 2; i < 5; ++i) g_st.check[i] = Check::Unknown, g_st.checkText[i] = "unknown";
+      g_st.verdict = "Wait for the router to finish restarting.";
+      break;
+    default:
+      h.mood = Mood::Happy;
+      h.moodSub = "DSL online - ping 9 ms - router up 2d 04h 17m";
+      h.saverStatus = "Online  ·  9 ms";
+      break;
+  }
+  g_st.lastReboot = "Router up 2d 04h 17m";
+  g_st.aboutRouter = {{"Model", "FRITZ!Box 5690 Pro"}, {"Firmware", "8.03"}, {"Uptime", "2d 04h 17m"},
+                      {"Line", "DSL Up, max 140/44"}, {"Usable speed", "113/41 Mbit/s"},
+                      {"Internet", "Connected"}, {"WAN address", "203.0.113.24"}, {"Router address", "192.168.178.1"},
+                      {"Wi-Fi", "Home Wi-Fi + guest"}, {"Speed bars", "log scale to usable"},
+                      {"Ping", "9 ms (1.1.1.1)"}, {"DNS", "11 ms (router)"}, {"Last answer", "just now"}};
+  g_st.aboutScreen = {{"Board", "Waveshare ESP32-S3 3.5\" (-C)"}, {"Firmware", "v0.3"},
+                      {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm"}, {"Time source", "NTP - synced"},
+                      {"Power", "USB-C - 5 V"}, {"Backlight", std::to_string(g_st.brightness) + " %"},
+                      {"Screensaver", "after 30 s, clock stays on"}, {"Polling", "every 2 s"}, {"Router login", "ok"}};
+  g_st.logRows = {{"Sat 12 Dec  18:54:10", "Internet line down", "6 min 12 s", false, true},
+                  {"Sat 12 Dec  18:47:55", "Router restarted", "", false, false},
+                  {"Sat 12 Dec  16:20:31", "Screen Wi-Fi too weak", "48 s", false, false},
+                  {"Fri 11 Dec  23:02:07", "DNS failing", "20 s", false, false},
+                  {"Fri 11 Dec  21:15:40", "Reboot sent from screen", "", false, false}};
+  g_st.logSummary = "Last 24 h: 1 drop, 6 min 12 s down";
+}
+
+}  // namespace demo

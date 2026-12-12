@@ -46,8 +46,12 @@ jobs:
         run: pip install platformio
       - name: Bring-up firmware
         run: pio run -d firmware -e board
-      - name: Screen app (LVGL Home) and panel test
+      - name: Screen app and panel test
         run: pio run -d firmware -e home -e paneltest
+      - name: Screen UI rendered on the PC (tools/ui_render, demo data)
+        run: |
+          pip install ziglang
+          python tools/ui_render/build.py --out /tmp/shots happy:home:home weak:home:weak happy:devices:devices
       - name: tr064 + model libraries (example sketch)
         run: >
           pio ci firmware/lib/tr064/examples/basic/basic.ino

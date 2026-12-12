@@ -920,6 +920,25 @@ void buildLog(lv_obj_t* scr) {
 
 // ---- Actions ----
 // wifi: -1 = use icon, 0 = Wi-Fi off badge, 1 = Wi-Fi on badge
+// True if wrapping `text` into `width` would split a word: a single word wider
+// than the line, or a line that would break inside a hyphenated word.
+bool splitsAWord(const char* text, const lv_font_t* f, int width) {
+  lv_point_t sz;
+  lv_text_get_size(&sz, text, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  if (sz.x <= width) return false;  // one line, nothing splits
+  std::string word;
+  for (const char* p = text;; ++p) {
+    if (*p == ' ' || !*p) {
+      lv_text_get_size(&sz, word.c_str(), f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+      if (sz.x > width || word.find('-') != std::string::npos) return true;
+      word.clear();
+      if (!*p) return false;
+    } else {
+      word += *p;
+    }
+  }
+}
+
 lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, const char* small, int kind, int wifi = -1) {
   const int w = (kBodyW - 30) / 4, h = kBodyBottom - kTop - 22;
   lv_obj_t* c = card(scr, kBodyX + i * (w + 10), kTop, w, h);
@@ -940,7 +959,9 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
   lv_obj_center(col);
   if (wifi >= 0) wifiBadge(col, 46, wifi == 1);
   else label(col, &lv_font_montserrat_28, ic, icon);
-  lv_obj_t* n = label(col, &lv_font_montserrat_14, fg, name);
+  // One size down rather than splitting a word ("Screensav|er", "Wi-|Fi").
+  const lv_font_t* nf = splitsAWord(name, &lv_font_montserrat_14, w - 8) ? &lv_font_montserrat_12 : &lv_font_montserrat_14;
+  lv_obj_t* n = label(col, nf, fg, name);
   lv_obj_set_width(n, w - 8);
   lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_t* s = label(col, &lv_font_montserrat_10, sm, small);
@@ -1140,7 +1161,7 @@ void buildGuest(lv_obj_t* scr) {
   if (st.guestCount < 0) snprintf(gn, sizeof gn, "Guest Wi-Fi is on");
   else if (st.guestCount == 0) snprintf(gn, sizeof gn, "No guests connected");
   else snprintf(gn, sizeof gn, "%d guest%s connected", st.guestCount, st.guestCount == 1 ? "" : "s");
-  labelAt(scr, &lv_font_montserrat_14, P.mut, gn, kBodyX + 2, barY + 11, 150);
+  labelAt(scr, &lv_font_montserrat_12, P.mut, gn, kBodyX + 2, barY + 12, kBodyW - 150 - 10 - 90 - 8);
   lv_obj_t* off = pill(scr, 90, 38, P.s1, P.ink, "Turn off");
   if (!P.dark) {
     lv_obj_set_style_shadow_width(off, 10, 0);
@@ -1392,8 +1413,12 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
     if (stale) lv_obj_set_style_opa(c, 102, 0);
     lv_obj_t* k = labelAt(c, &lv_font_montserrat_10, P.mut, rows[i].first.c_str(), 12, rh / 2 - 15);
     lv_obj_set_style_text_letter_space(k, 1, 0);
-    lv_obj_t* v = labelAt(c, &lv_font_montserrat_14, P.ink, rows[i].second.c_str(), 12, rh / 2 - 2, colW - 24);
-    lv_label_set_long_mode(v, LV_LABEL_LONG_SCROLL_CIRCULAR);  // long values scroll instead of being cut
+    const char* val = rows[i].second.c_str();
+    lv_point_t vsz;
+    lv_text_get_size(&vsz, val, &lv_font_montserrat_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const bool fits = vsz.x <= colW - 24;
+    lv_obj_t* v = labelAt(c, fits ? &lv_font_montserrat_14 : &lv_font_montserrat_12, P.ink, val, 12, rh / 2 - 2, colW - 24);
+    lv_label_set_long_mode(v, LV_LABEL_LONG_SCROLL_CIRCULAR);  // still too long: scroll rather than cut
   }
   lv_obj_t* f = label(scr, &lv_font_montserrat_10, P.mut, foot);
   lv_obj_align(f, LV_ALIGN_BOTTOM_MID, kRail / 2, -kPad + 2);
@@ -1553,6 +1578,29 @@ void buttonPress() {
     S.power = Power::Saver;
     S.needRebuild = true;
   }
+}
+
+bool showPage(const char* n) {
+  S.lastTouch = lv_tick_get();
+  if (!strcmp(n, "saver")) {
+    S.forcedSaver = true;
+    S.power = Power::Saver;
+    S.needRebuild = true;
+    return true;
+  }
+  struct { const char* name; Page p; Sub s; } const k[] = {
+      {"home", Page::Home, Sub::None},          {"devices", Page::Devices, Sub::None},
+      {"diagnose", Page::Diagnose, Sub::None},  {"log", Page::Diagnose, Sub::Log},
+      {"actions", Page::Actions, Sub::None},    {"guest", Page::Actions, Sub::Guest},
+      {"settings", Page::Settings, Sub::None},  {"speed", Page::Settings, Sub::Speed},
+      {"router", Page::Settings, Sub::AboutRouter}, {"screen", Page::Settings, Sub::AboutScreen}};
+  for (const auto& e : k)
+    if (!strcmp(n, e.name)) {
+      S.forcedSaver = false;  // tick() sees the fresh touch time and wakes
+      go(e.p, e.s);
+      return true;
+    }
+  return false;
 }
 
 bool showingDiagnose() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::None; }

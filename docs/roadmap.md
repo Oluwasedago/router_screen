@@ -2,7 +2,7 @@
 
 Same order as "Next work" in `CLAUDE.md`.
 
-- [x] UI design and browser simulator
+- [x] UI design prototype in the browser (`simulator/`)
 - [x] Power logic and energy estimate (simulated)
 
 ## 1. Router link
@@ -26,8 +26,9 @@ Same order as "Next work" in `CLAUDE.md`.
 ## 3. UI
 - [x] LVGL port of every page with fake data, then live data (`firmware/app`, env `home`)
 - [x] Status-first Home with log-scale speed bars; Lato clock screensaver with mood face
-- [ ] Visual polish against the simulator
-- [ ] LVGL PC simulator
+- [x] PC renderer of the real UI with demo data (`tools/ui_render`, screenshots, CI)
+- [x] Layout fixes found with it (no split words, no overlaps, About values fit)
+- [ ] Interactive PC simulator (mouse as touch)
 
 ## 4. System and live data
 - [x] Wi-Fi (strongest access point, rejoin watchdog) + NTP + clock screensaver
