@@ -5,3 +5,5 @@
 #define ROUTER_HOST   "192.168.178.1"
 #define ROUTER_USER   "screen-user"
 #define ROUTER_PASS   "screen-user-password"
+// PIN needed on the screen to reboot the router (digits only, up to 8). Empty = reboot disabled.
+#define REBOOT_PIN    ""

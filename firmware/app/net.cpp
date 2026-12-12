@@ -8,7 +8,7 @@
 #include <time.h>
 
 #include "model.h"
-#include "secrets.h"
+#include "config.h"
 #include "tr064_transport_arduino.h"
 
 namespace net {

@@ -13,7 +13,7 @@
 #include "hw.h"
 #include "model.h"
 #include "net.h"
-#include "secrets.h"
+#include "config.h"
 #include "ui.h"
 
 namespace {
@@ -422,6 +422,7 @@ void setup() {
     ui::toast("Checking again...");
   };
   cb.settingsChanged = [] { fillAbout(); };
+  g_st.rebootPin = REBOOT_PIN;
   ui::begin(&g_st, cb);
   Serial.printf("router_screen app: display %s, touch %s, buffers %s\n", disp ? "ok" : "FAILED",
                 touch ? "ok" : "not found", (b1 && b2) ? "ok" : "FAILED");

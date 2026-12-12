@@ -45,7 +45,7 @@ constexpr int kGaugeH = 200, kStripH = 62, kGap = 8;
 constexpr int kCardW = (kBodyW - 10) / 2;  // 191
 
 enum class Page { Home, Devices, Diagnose, Actions, Settings };
-enum class Sub { None, Guest, Speed, AboutRouter, AboutScreen };
+enum class Sub { None, Guest, Speed, AboutRouter, AboutScreen, Pin };
 
 // ---- Small builders ----
 lv_obj_t* plain(lv_obj_t* parent) {
@@ -173,7 +173,14 @@ struct {
   int backlight = -1;
   bool darkBuilt = false;
 
+  // Reboot PIN pad
+  std::string pinEntry;
+  int pinWrong = 0;
+  uint32_t pinLockUntil = 0;
+
   // Live objects (valid until the next rebuild)
+  lv_obj_t* pinDots = nullptr;
+  lv_obj_t* pinMsg = nullptr;
   lv_obj_t* clock = nullptr;
   Gauge dn, up;
   lv_obj_t* face = nullptr;
@@ -190,7 +197,7 @@ struct {
 } S;
 
 void resetLive() {
-  S.clock = S.face = S.strip = S.moodT = S.moodSub = S.saverStatus = S.saverPill = S.saverDot = S.brVal = nullptr;
+  S.clock = S.face = S.strip = S.moodT = S.moodSub = S.saverStatus = S.saverPill = S.saverDot = S.brVal = S.pinDots = S.pinMsg = nullptr;
   S.dn = Gauge();
   S.up = Gauge();
   for (auto& c : S.chipVal) c = nullptr;
@@ -438,6 +445,7 @@ void go(Page p, Sub s = Sub::None) {
   S.page = p;
   S.sub = s;
   S.needRebuild = true;
+  S.pinEntry.clear();  // a PIN typed half-way never survives leaving the pad
 }
 
 // ---- Rail and top bar ----
@@ -487,6 +495,7 @@ const char* subTitle() {
     case Sub::Speed: return "Line speed";
     case Sub::AboutRouter: return "About router";
     case Sub::AboutScreen: return "About screen";
+    case Sub::Pin: return "Reboot router";
     default: return kPages[static_cast<int>(S.page)];
   }
 }
@@ -727,9 +736,11 @@ void buildActions(lv_obj_t* scr) {
   onClick(a, [](lv_event_t*) {
     if (S.cb.reconnect) S.cb.reconnect();
   });
-  lv_obj_t* b = actionCard(scr, 1, LV_SYMBOL_POWER, "Reboot router", "hold 1.5 s", 2);
-  makeHold(b, [] {
-    if (S.cb.reboot) S.cb.reboot();
+  const bool pinSet = !S.st->rebootPin.empty();
+  lv_obj_t* b = actionCard(scr, 1, LV_SYMBOL_POWER, "Reboot router", pinSet ? "needs PIN" : "PIN not set", 2);
+  onClick(b, [](lv_event_t*) {
+    if (S.st->rebootPin.empty()) toast("Set REBOOT_PIN in secrets.h to allow reboots");
+    else go(Page::Actions, Sub::Pin);
   });
   char gs[32];
   if (!S.st->guestKnown) snprintf(gs, sizeof gs, "not read yet");
@@ -746,6 +757,98 @@ void buildActions(lv_obj_t* scr) {
   });
   lv_obj_t* f = label(scr, &lv_font_montserrat_10, P.mut, S.st->lastReboot.c_str());
   lv_obj_align(f, LV_ALIGN_BOTTOM_MID, kRail / 2, -kPad);
+}
+
+// ---- Reboot PIN pad ----
+// The PIN comes from secrets.h (REBOOT_PIN). Three wrong tries lock the pad,
+// 60 s at first and doubling after each further miss.
+constexpr size_t kPinMax = 8;
+
+void pinShow(const char* msg, lv_color_t colour) {
+  if (S.pinDots) {
+    std::string d;
+    for (size_t i = 0; i < S.pinEntry.size(); ++i) d += i ? " *" : "*";
+    lv_label_set_text(S.pinDots, d.empty() ? "- - - -" : d.c_str());
+  }
+  if (S.pinMsg && msg) {
+    lv_label_set_text(S.pinMsg, msg);
+    lv_obj_set_style_text_color(S.pinMsg, colour, 0);
+  }
+}
+
+void pinKey(lv_event_t* e) {
+  const int k = fromUser(e);  // 0-9 digits, 10 delete, 11 OK
+  const uint32_t now = lv_tick_get();
+  if (S.pinLockUntil && static_cast<int32_t>(S.pinLockUntil - now) > 0) {
+    char m[48];
+    snprintf(m, sizeof m, "Locked - try again in %lu s",
+             static_cast<unsigned long>((S.pinLockUntil - now + 999) / 1000));
+    pinShow(m, P.bad);
+    return;
+  }
+  if (k <= 9) {
+    if (S.pinEntry.size() < kPinMax) S.pinEntry += static_cast<char>('0' + k);
+    pinShow("", P.mut);
+  } else if (k == 10) {
+    if (!S.pinEntry.empty()) S.pinEntry.pop_back();
+    pinShow("", P.mut);
+  } else if (S.pinEntry == S.st->rebootPin) {
+    S.pinWrong = 0;
+    S.pinLockUntil = 0;
+    go(Page::Actions);
+    if (S.cb.reboot) S.cb.reboot();
+  } else {
+    S.pinEntry.clear();
+    ++S.pinWrong;
+    if (S.pinWrong >= 3) {
+      S.pinLockUntil = now + (60000u << (S.pinWrong - 3 < 4 ? S.pinWrong - 3 : 4));
+      pinShow("Wrong PIN - pad locked", P.bad);
+    } else {
+      pinShow(S.pinWrong == 1 ? "Wrong PIN - 2 tries left" : "Wrong PIN - 1 try left", P.bad);
+    }
+  }
+}
+
+void buildPin(lv_obj_t* scr) {
+  constexpr int kKeyW = 66, kKeyH = 54, kKeyGap = 8;
+  constexpr int kPadW = 3 * kKeyW + 2 * kKeyGap, kPadH = 4 * kKeyH + 3 * kKeyGap;
+  const int px = kBodyX + kBodyW - kPadW, py = kTop + (kBodyBottom - kTop - kPadH) / 2;
+  const int lw = px - kBodyX - 16;
+
+  lv_obj_t* t = labelAt(scr, &lv_font_montserrat_20, P.ink, "Enter the PIN", kBodyX, kTop + 34);
+  lv_obj_set_width(t, lw);
+  lv_obj_t* s = labelAt(scr, &lv_font_montserrat_12, P.mut,
+                        "The router restarts and the internet is gone for about a minute and a half.", kBodyX,
+                        kTop + 66);
+  lv_obj_set_width(s, lw);
+  lv_label_set_long_mode(s, LV_LABEL_LONG_WRAP);
+  lv_obj_t* dots = card(scr, kBodyX, kTop + 130, lw, 52);
+  S.pinDots = label(dots, &lv_font_montserrat_28, P.ink, "");
+  lv_obj_center(S.pinDots);
+  S.pinMsg = labelAt(scr, &lv_font_montserrat_14, P.mut, "", kBodyX, kTop + 196);
+  lv_obj_set_width(S.pinMsg, lw);
+  lv_label_set_long_mode(S.pinMsg, LV_LABEL_LONG_WRAP);
+  pinShow(nullptr, P.mut);
+
+  static const int kKeys[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 11};
+  for (int i = 0; i < 12; ++i) {
+    const int k = kKeys[i];
+    lv_obj_t* b = card(scr, px + (i % 3) * (kKeyW + kKeyGap), py + (i / 3) * (kKeyH + kKeyGap), kKeyW, kKeyH, 12);
+    char txt[4];
+    lv_color_t fg = P.ink;
+    if (k == 11) {
+      fill(b, P.pur);
+      fg = P.onpur;
+      snprintf(txt, sizeof txt, "%s", LV_SYMBOL_OK);
+    } else if (k == 10) {
+      fg = P.mut;
+      snprintf(txt, sizeof txt, "%s", LV_SYMBOL_BACKSPACE);
+    } else {
+      snprintf(txt, sizeof txt, "%d", k);
+    }
+    lv_obj_center(label(b, &lv_font_montserrat_28, fg, txt));
+    onClick(b, pinKey, asUser(k));
+  }
 }
 
 std::string wifiQrText(const std::string& ssid, const std::string& pw) {
@@ -1025,8 +1128,15 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
 }
 
 // ---- Screensaver ----
-constexpr int kClockPx = 150;
-constexpr int kClockY = -26;  // the font's line box has empty space above the digits
+// Montserrat metrics (units per 1000): widest time "00:00" advances 2936, digits
+// are ~700 tall, and the line box puts their top 268 below the label's top.
+// At 168 px with -8 letter spacing "00:00" is ~461 px wide, digits ~118 px tall.
+constexpr int kClockPx = 168;
+constexpr int kClockSpace = -8;
+constexpr int kDigitTop = 268 * kClockPx / 1000;   // empty line-box space above the digits
+constexpr int kDigitH = 700 * kClockPx / 1000;
+constexpr int kRowH = 72, kRowGap = 26;            // face + status row under the clock
+constexpr int kDigitY = (kH - 14 - kDigitH - kRowGap - kRowH) / 2;  // centre the block (14 = "touch to wake")
 
 const lv_font_t* clockFont() {
   static const lv_font_t* f = nullptr;
@@ -1042,21 +1152,31 @@ void buildSaver(lv_obj_t* scr) {
   fill(scr, lv_color_hex(0x0E0612));
   if (S.power == Power::Off) return;
   const model::Mood m = S.st->home.mood;
-  // Clock first: readable from across the room (user request; larger than the
-  // simulator's 82 px). TinyTTF draws Montserrat SemiBold at 150 px, so the
-  // digits stay sharp. Face, status and date sit in a row underneath.
-  S.clock = label(scr, clockFont(), lv_color_hex(0xF6EFF6), S.st->home.clock);
-  lv_obj_set_style_text_letter_space(S.clock, -4, 0);
-  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, kClockY);
-  S.face = box(scr, 22, 204, 88, 88);
+  // Clock first: readable from across the room (user request; much larger than
+  // the simulator's 82 px). TinyTTF draws Montserrat SemiBold at 168 px, nearly
+  // the full width, in pure white. The clock and the face/status row below it
+  // are centred as one block.
+  S.clock = label(scr, clockFont(), lv_color_white(), S.st->home.clock);
+  lv_obj_set_style_text_letter_space(S.clock, kClockSpace, 0);
+  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, kDigitY - kDigitTop);
+
+  lv_obj_t* row = plain(scr);
+  lv_obj_set_size(row, LV_SIZE_CONTENT, kRowH);
+  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, kDigitY + kDigitH + kRowGap);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(row, 16, 0);
+  S.face = plain(row);
+  lv_obj_set_size(S.face, kRowH, kRowH);
   drawFace(S.face, m);
   S.shownMood = m;
   S.haveMood = true;
-  const int x = 22 + 88 + 16;
-  labelAt(scr, &lv_font_montserrat_16, P.mut, S.st->dateText.c_str(), x + 2, 256, kW - x - 22);
-  S.saverPill = plain(scr);
+  lv_obj_t* col = plain(row);
+  lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(col, 8, 0);
+  S.saverPill = plain(col);
   lv_obj_set_size(S.saverPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_set_pos(S.saverPill, x, 212);
   fill(S.saverPill, moodColour(m), 46);
   lv_obj_set_style_radius(S.saverPill, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(S.saverPill, 14, 0);
@@ -1068,7 +1188,10 @@ void buildSaver(lv_obj_t* scr) {
   lv_obj_set_size(S.saverDot, 9, 9);
   fill(S.saverDot, moodColour(m));
   lv_obj_set_style_radius(S.saverDot, LV_RADIUS_CIRCLE, 0);
-  S.saverStatus = label(S.saverPill, &lv_font_montserrat_14, moodColour(m), S.st->home.saverStatus.c_str());
+  S.saverStatus = label(S.saverPill, &lv_font_montserrat_18, moodColour(m), S.st->home.saverStatus.c_str());
+  lv_obj_t* date = label(col, &lv_font_montserrat_18, lv_color_hex(0xB9AFC0), S.st->dateText.c_str());
+  lv_obj_set_style_max_width(date, kW - kRowH - 16 - 40, 0);
+  lv_label_set_long_mode(date, LV_LABEL_LONG_DOT);
   lv_obj_t* tap = label(scr, &lv_font_montserrat_10, P.mut, "touch to wake");
   lv_obj_set_style_text_opa(tap, 153, 0);
   lv_obj_align(tap, LV_ALIGN_BOTTOM_MID, 0, -10);
@@ -1100,6 +1223,7 @@ void doRebuild() {
     case Page::Diagnose: buildDiagnose(scr); break;
     case Page::Actions:
       if (S.sub == Sub::Guest) buildGuest(scr);
+      else if (S.sub == Sub::Pin) buildPin(scr);
       else buildActions(scr);
       break;
     case Page::Settings:
@@ -1117,10 +1241,12 @@ void doRebuild() {
 
 void applyBacklight() {
   const bool night = inNight();
-  constexpr int kNightLevel = 20, kDimLevel = 15;
+  constexpr int kNightLevel = 20, kSaverDay = 60;
   int b = S.st->brightness;
   if (S.power == Power::Off) b = 0;
-  else if (S.power == Power::Saver) b = night ? (kNightLevel / 3 > 1 ? kNightLevel / 3 : 1) : kDimLevel;
+  // Saver: the clock must read from across the room, so by day it keeps at
+  // least kSaverDay (was 15 %, too dim); at night it stays at the night level.
+  else if (S.power == Power::Saver) b = night ? kNightLevel : (b > kSaverDay ? b : kSaverDay);
   else if (night) b = kNightLevel;
   if (b != S.backlight) {
     S.backlight = b;

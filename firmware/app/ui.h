@@ -52,6 +52,7 @@ struct State {
   int guestCount = -1;  // -1 not known
   bool guestKnown = false;  // guest network state read from the router
   std::string lastReboot;
+  std::string rebootPin;  // from secrets.h; empty = reboot from the screen is disabled
 
   // Settings (defaults from the simulator)
   int brightness = 70;
