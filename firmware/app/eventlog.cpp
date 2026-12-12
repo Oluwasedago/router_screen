@@ -25,7 +25,7 @@ struct Tracker {
   uint32_t badSinceMs = 0;   // first raw-bad sample of the current outage
   int index = -1;            // open entry in g_log
 };
-Tracker g_tr[8];
+Tracker g_tr[9];  // indexed by Type (1..8)
 
 uint32_t epochNow() {
   const time_t t = time(nullptr);
@@ -81,7 +81,7 @@ void begin() {
 }
 
 void track(Type t, bool bad, uint32_t nowMs, uint32_t minS) {
-  Tracker& tr = g_tr[static_cast<int>(t) & 7];
+  Tracker& tr = g_tr[static_cast<unsigned>(t) % 9];
   if (bad != tr.raw) {
     tr.raw = bad;
     tr.edgeMs = nowMs;
@@ -127,6 +127,7 @@ const char* name(Type t) {
     case Type::ScreenWifi: return "Screen lost Wi-Fi";
     case Type::RouterRestart: return "Router restarted";
     case Type::RebootFromScreen: return "Reboot sent from screen";
+    case Type::ScreenWeak: return "Screen Wi-Fi too weak";
   }
   return "?";
 }

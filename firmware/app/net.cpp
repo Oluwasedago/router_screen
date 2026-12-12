@@ -22,7 +22,7 @@ namespace {
 // Time zone: Germany (the FRITZ!Box setup is German). Assumption; change if needed.
 constexpr const char* kTz = "CET-1CEST,M3.5.0,M10.5.0/3";
 constexpr uint32_t kPollMs = 2000;
-constexpr uint32_t kChecksEveryMs = 10000;
+constexpr uint32_t kChecksEveryMs = 10000, kBlocksEveryMs = 120000;
 constexpr uint32_t kLinkEveryMs = 30000, kHostsEveryMs = 30000, kWlanEveryMs = 15000, kGuestPwEveryMs = 60000;
 
 struct Req {
@@ -58,7 +58,14 @@ bool down(tr064::Result r) {
   return r == tr064::Result::Unreachable || r == tr064::Result::Timeout || r == tr064::Result::Busy;
 }
 
+// One slow or lost answer is not an outage (a weak screen link drops single
+// requests). The router counts as silent after 3 failures in a row (~10 s).
+constexpr int kDownAfter = 3;
+int g_failsInRow = 0;
+
 void markResult(tr064::Result r) {
+  if (r == tr064::Result::Ok) g_failsInRow = 0;
+  else if (down(r)) ++g_failsInRow;
   edit([&](Snapshot& s) {
     s.lastResult = r;
     s.authFailed = r == tr064::Result::AuthFailed;
@@ -66,7 +73,7 @@ void markResult(tr064::Result r) {
       s.routerReachable = true;
       s.everReached = true;
       s.lastOkMs = millis();
-    } else if (down(r) || r == tr064::Result::AuthFailed) {
+    } else if (r == tr064::Result::AuthFailed || (down(r) && g_failsInRow >= kDownAfter)) {
       s.routerReachable = false;
     }
   });
@@ -245,13 +252,32 @@ void runAction(const Req& q) {
         toast(std::string("Password change failed: ") + tr064::resultName(r));
       }
       break;
+    case Action::Block:
+    case Action::Unblock: {
+      const bool block = q.a == Action::Block;
+      r = c.setWanBlocked(q.arg, block);
+      bool now = !block;
+      if (r == tr064::Result::Ok && c.getWanBlocked(q.arg, now) == tr064::Result::Ok && now == block) {
+        const std::string ip = q.arg;
+        edit([&](Snapshot& s) {
+          auto& v = s.blockedIps;
+          v.erase(std::remove(v.begin(), v.end(), ip), v.end());
+          if (block) v.push_back(ip);
+        });
+        toast(block ? "Internet blocked for this device." : "Internet allowed again for this device.");
+      } else {
+        toast(std::string(block ? "Block failed: " : "Unblock failed: ") +
+              (r == tr064::Result::Ok ? "router did not confirm" : tr064::resultName(r)));
+      }
+      break;
+    }
     case Action::Refresh: break;
   }
   if (r != tr064::Result::Ok) markResult(r);
 }
 
 void pollTask(void*) {
-  uint32_t lastLink = 0, lastHosts = 0, lastWlan = 0, lastGuestPw = 0;
+  uint32_t lastLink = 0, lastHosts = 0, lastWlan = 0, lastGuestPw = 0, lastBlocks = 0;
   uint32_t prevUptime = 0;
   bool first = true;
   for (;;) {
@@ -262,16 +288,39 @@ void pollTask(void*) {
       s.rssi = wifi ? WiFi.RSSI() : 0;
       s.ip = wifi ? WiFi.localIP().toString().c_str() : "";
       s.timeValid = time(nullptr) > 1700000000;  // after Nov 2023: NTP has set the clock
+      if (wifi) s.lastRssi = s.rssi;
       if (!wifi) s.routerReachable = false;
     });
     if (!wifi) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
+    // Stuck on a far access point? After 2 min below -80 dBm, reconnect so the
+    // strongest one (router or repeater) is picked again. At most every 10 min.
+    {
+      static uint32_t weakSince = 0, lastRoam = 0;
+      const int rssi = WiFi.RSSI();
+      const uint32_t now = millis();
+      if (rssi < -80) {
+        if (!weakSince) weakSince = now;
+        if (now - weakSince > 120000 && (!lastRoam || now - lastRoam > 600000)) {
+          Serial.printf("wifi: weak (%d dBm) for 2 min, reconnecting to the strongest access point\n", rssi);
+          lastRoam = now;
+          weakSince = 0;
+          WiFi.disconnect(false, false);
+          WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+          vTaskDelay(pdMS_TO_TICKS(1000));
+          continue;
+        }
+      } else {
+        weakSince = 0;
+      }
+    }
 
     Req q;
     while (xQueueReceive(g_q, &q, 0) == pdTRUE) runAction(q);
 
+    bool counted = false;
     tr064::Client& c = *g_client;
     tr064::DeviceInfo info;
     tr064::Result r = c.getDeviceInfo(info);
@@ -283,7 +332,7 @@ void pollTask(void*) {
       if (reset) {
         g_rxMeter.reset();
         g_txMeter.reset();
-        lastLink = lastHosts = lastWlan = lastGuestPw = 0;  // re-read everything
+        lastLink = lastHosts = lastWlan = lastGuestPw = lastBlocks = 0;  // re-read everything
       }
       edit([&](Snapshot& s) {
         s.info = info;
@@ -325,6 +374,11 @@ void pollTask(void*) {
           }
         });
       }
+
+      // The essentials are in (router, WAN, rate): count the poll now so the mood
+      // gets its sample even when the slower extras below take long (weak Wi-Fi).
+      edit([](Snapshot& s) { ++s.polls; });
+      counted = true;
 
       const uint32_t now = millis();
       if (!lastLink || now - lastLink >= kLinkEveryMs) {
@@ -400,9 +454,22 @@ void pollTask(void*) {
               while (xQueueReceive(g_q, &q2, 0) == pdTRUE) runAction(q2);
             }
           }
+          // Which devices are blocked from the internet: one call per device, so
+          // only every 2 min (blocks made on the screen update at once anyway).
+          const bool checkBlocks = !lastBlocks || now - lastBlocks >= kBlocksEveryMs;
+          std::vector<std::string> blocked;
+          if (checkBlocks) {
+            lastBlocks = now;
+            for (const auto& h : hosts) {
+              bool b = false;
+              if (!h.ipAddress.empty() && c.getWanBlocked(h.ipAddress, b) == tr064::Result::Ok && b)
+                blocked.push_back(h.ipAddress);
+            }
+          }
           edit([&](Snapshot& s) {
             s.hosts = std::move(hosts);
             s.haveHosts = true;
+            if (checkBlocks) s.blockedIps = std::move(blocked);
             ++s.hostsVersion;
           });
         }
@@ -411,7 +478,7 @@ void pollTask(void*) {
       // 404/503 while the router boots: keep the rebooting state
     }
 
-    edit([](Snapshot& s) { ++s.polls; });
+    if (!counted) edit([](Snapshot& s) { ++s.polls; });
     const uint32_t spent = millis() - t0;
     if (spent < kPollMs) {
       // Wait for the next poll, but run user actions at once.
@@ -429,6 +496,10 @@ void begin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("router-screen");
   WiFi.setAutoReconnect(true);
+  // Router and repeater share the network name: join the strongest of them,
+  // not the first one found (the ESP32 does not roam by itself).
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   // Log why a join fails (reason codes: 201 = network not found, 15/204 = wrong password).
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
     Serial.printf("wifi: disconnected, reason %u\n", info.wifi_sta_disconnected.reason);

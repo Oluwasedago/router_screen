@@ -12,6 +12,7 @@ const char* const Client::kWanPpp = "urn:dslforum-org:service:WANPPPConnection:1
 const char* const Client::kWanIp = "urn:dslforum-org:service:WANIPConnection:1";
 const char* const Client::kWanCommon = "urn:dslforum-org:service:WANCommonInterfaceConfig:1";
 const char* const Client::kHosts = "urn:dslforum-org:service:Hosts:1";
+const char* const Client::kHostFilter = "urn:dslforum-org:service:X_AVM-DE_HostFilter:1";
 
 std::string Client::wlanService(int n) {
   return "urn:dslforum-org:service:WLANConfiguration:" + std::to_string(n);
@@ -297,6 +298,18 @@ Result Client::getWlanStation(int n, int index, WlanStation& o) {
   o.signal = static_cast<int>(getU32(a, "NewX_AVM-DE_SignalStrength"));
   o.speedMbps = static_cast<int>(getU32(a, "NewX_AVM-DE_Speed"));
   return r;
+}
+
+Result Client::getWanBlocked(const std::string& ip, bool& blocked) {
+  Args a;
+  const Result r = call(kHostFilter, "GetWANAccessByIP", {{"NewIPv4Address", ip}}, a);
+  if (r == Result::Ok) blocked = get(a, "NewDisallow") == "1";
+  return r;
+}
+
+Result Client::setWanBlocked(const std::string& ip, bool block) {
+  Args a;
+  return call(kHostFilter, "DisallowWANAccessByIP", {{"NewIPv4Address", ip}, {"NewDisallow", block ? "1" : "0"}}, a);
 }
 
 Result Client::getHostCount(int& o) {

@@ -17,6 +17,7 @@ struct Snapshot {
   // This screen
   bool wifiUp = false;
   int rssi = 0;
+  int lastRssi = 0;  // signal while last connected (0 = never connected)
   std::string ip;
   bool timeValid = false;
 
@@ -43,6 +44,7 @@ struct Snapshot {
   tr064::WlanInfo wlan[4];  // WLANConfiguration 1..4 (4 = guest on the 5690 Pro)
   bool haveGuestPw = false;
   std::string guestPw;
+  std::vector<std::string> blockedIps;  // devices whose internet is blocked (HostFilter)
   int guestCount = -1;  // devices on the guest Wi-Fi, -1 unknown
   uint32_t stationsVersion = 0;
   std::vector<tr064::WlanStation> stations;  // main Wi-Fi (networks 1-3): signal per MAC
@@ -62,7 +64,7 @@ struct Snapshot {
   std::string toast;
 };
 
-enum class Action { Reconnect, Reboot, GuestToggle, GuestNewPassword, Refresh };
+enum class Action { Reconnect, Reboot, GuestToggle, GuestNewPassword, Refresh, Block, Unblock };  // Block/Unblock: arg = IPv4
 
 // Run the internet checks now (Diagnose "check again").
 void checkNow();

@@ -14,7 +14,8 @@ enum class Type : uint8_t {
   RouterSilent = 4,    // the router does not answer this screen
   ScreenWifi = 5,      // this screen lost its Wi-Fi
   RouterRestart = 6,   // router uptime went back to zero (instant event)
-  RebootFromScreen = 7 // reboot sent from the screen (instant event)
+  RebootFromScreen = 7, // reboot sent from the screen (instant event)
+  ScreenWeak = 8        // this screen's Wi-Fi too weak to reach the router
 };
 
 struct Entry {

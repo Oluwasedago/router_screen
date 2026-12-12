@@ -109,6 +109,11 @@ class Client {
   Result getWlanStationCount(int n, int& out);
   Result getWlanStation(int n, int index, WlanStation& out);
   Result setWlanPassphrase(int n, const std::string& passphrase);
+  // Per-device internet block (X_AVM-DE_HostFilter, by IPv4 address). The device
+  // stays on the LAN/Wi-Fi but gets no internet, IPv4 and IPv6 (5690 Pro,
+  // FRITZ!OS 8.03: took effect within 3 s, screen-user may set it; 2026-12-12).
+  Result getWanBlocked(const std::string& ip, bool& blocked);
+  Result setWanBlocked(const std::string& ip, bool block);
   Result reconnect();  // ForceTermination on the remembered WAN connection service
   Result reboot();     // DeviceConfig Reboot (needs its own user right)
 
@@ -126,6 +131,7 @@ class Client {
   static const char* const kWanIp;
   static const char* const kWanCommon;
   static const char* const kHosts;
+  static const char* const kHostFilter;
   static std::string wlanService(int n);
 
  private:

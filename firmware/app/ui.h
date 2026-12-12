@@ -15,6 +15,7 @@ struct HomeData {
   double downMbps = 0, upMbps = 0;
   double downBase = 100, upBase = 40;  // gauge scale base (auto: max(line rate, peak))
   model::Mood mood = model::Mood::Happy;
+  std::string title;        // replaces the mood's own title when set ("Weak Wi-Fi here")
   std::string moodSub;      // line under the mood title (Home)
   std::string saverStatus;  // status pill on the screensaver
   int devices = -1;         // -1 unknown
@@ -31,6 +32,8 @@ struct Device {
   DevIcon icon;
   uint8_t signal;  // 0..3, 0 = not known (no bars shown)
   bool away;
+  std::string ip;        // IPv4, empty if unknown (needed to block)
+  bool blocked = false;  // internet blocked on the router
 };
 
 using Rows = std::vector<std::pair<std::string, std::string>>;
@@ -59,7 +62,8 @@ struct State {
   int guestCount = -1;  // -1 not known
   bool guestKnown = false;  // guest network state read from the router
   std::string lastReboot;
-  std::string rebootPin;  // from secrets.h; empty = reboot from the screen is disabled
+  std::string rebootPin;  // also guards blocking a device
+  std::string screenIp;   // this screen's address (it can't block itself)  // from secrets.h; empty = reboot from the screen is disabled
 
   // Settings (defaults from the simulator)
   int brightness = 70;
@@ -90,6 +94,7 @@ struct Callbacks {
   void (*moodTap)() = nullptr;          // tap on the mood strip; default opens Diagnose
   void (*settingsChanged)() = nullptr;  // a setting in State changed
   void (*clearLog)() = nullptr;
+  void (*blockDevice)(const char* ip, bool block) = nullptr;
 };
 
 enum class Power { Active, Saver, Off };
@@ -103,6 +108,8 @@ void tick(uint32_t nowMs);
 // (the first touch on the screensaver only wakes the screen).
 bool touch(bool pressed, uint32_t nowMs);
 void toast(const char* text);
+// BOOT button short press: show the clock screen, or wake from it.
+void buttonPress();
 Power power();
 bool showingDiagnose();
 bool showingLog();      // the outage log is on screen  // the Diagnose page is on screen (live times may redraw it)

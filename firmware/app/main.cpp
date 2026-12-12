@@ -23,6 +23,7 @@ namespace {
 constexpr uint8_t kRotation = 1;
 constexpr int32_t kLcdSpiHz = 40000000;
 constexpr int kW = 480, kH = 320, kBufLines = 40;
+constexpr int kWeakDbm = -78;  // below this the screen's own link drops router answers
 constexpr uint32_t kRebootExpectMs = 75000;  // measured ~72 s on the 5690 Pro (docs/router-tr064.md)
 
 Arduino_DataBus* bus = new Arduino_HWSPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI, LCD_MISO);
@@ -98,6 +99,9 @@ ui::Device toDevice(const tr064::HostEntry& h) {
   d.icon = wifi ? ui::DevIcon::Tablet : ui::DevIcon::Monitor;
   d.signal = wifi && h.active ? barsFor(h.macAddress) : 0;
   d.away = !h.active;
+  d.ip = h.ipAddress;
+  for (const auto& b : g_n.blockedIps)
+    if (b == h.ipAddress && !b.empty()) d.blocked = true;
   return d;
 }
 
@@ -173,8 +177,11 @@ void trackEvents(uint32_t now) {
   if (!g_n.everReached) return;  // start-up: Wi-Fi joining is not an outage
   const bool wifi = g_n.wifiUp, router = wifi && g_n.routerReachable, quiet = g_n.rebooting;
   const bool up = wanUp();
+  // A weak screen link is the screen's problem, not the router's: log it apart.
+  const bool weak = wifi && g_n.rssi < kWeakDbm;
   evlog::track(Type::ScreenWifi, !wifi, now, 5);
-  evlog::track(Type::RouterSilent, wifi && !g_n.routerReachable && !quiet, now, 6);
+  evlog::track(Type::ScreenWeak, weak && !g_n.routerReachable, now, 10);
+  evlog::track(Type::RouterSilent, wifi && !weak && !g_n.routerReachable && !quiet, now, 6);
   evlog::track(Type::LineDown, router && g_n.haveWan && !up && !quiet, now, 4);
   // One failed check round (3 pings) is enough; the next good round ends it.
   evlog::track(Type::NoInternet, router && up && g_n.checksRun && !g_n.internetOk, now, 0);
@@ -224,6 +231,7 @@ void applySnapshot(uint32_t now) {
   using model::Mood;
   ui::HomeData& h = g_st.home;
   const bool up = wanUp();
+  h.title.clear();
 
   // Wi-Fi names and guest network (WLAN 1 = main 2.4 GHz, 4 = guest)
   g_st.ssid = g_n.haveWlan[0] ? g_n.wlan[0].ssid : "";
@@ -260,6 +268,7 @@ void applySnapshot(uint32_t now) {
     g_st.devicesNote = "not read yet";
   }
   g_st.routerStale = !g_n.routerReachable;
+  g_st.screenIp = g_n.ip;
 
   // Line rate for the gauge scale
   // Prefer the usable maximum (close to the provider's bitrate) over the line's
@@ -326,8 +335,28 @@ void applySnapshot(uint32_t now) {
       h.saverStatus = "No internet - " + mmss(since);
       break;
     case Mood::Down:
-      if (!g_n.wifiUp) h.moodSub = "This screen is not on Wi-Fi";
-      else if (g_n.authFailed) h.moodSub = "Router refused the login (check screen-user)";
+      if (!g_n.wifiUp || g_n.rssi < kWeakDbm) {
+        // The screen's own link is the likely cause: say so, in amber, and
+        // do not blame the router (the PC may be online through it right now).
+        h.mood = Mood::Worried;
+        const int dbm = g_n.wifiUp ? g_n.rssi : g_n.lastRssi;
+        const std::string sig = dbm ? " (" + std::to_string(dbm) + " dBm)" : std::string();
+        if (!g_n.wifiUp && !g_n.lastRssi) {
+          h.title = "Joining Wi-Fi...";
+          h.moodSub = "This screen is connecting to the Wi-Fi.";
+          h.saverStatus = "Joining Wi-Fi...";
+        } else if (!g_n.wifiUp) {
+          h.title = "Screen off Wi-Fi";
+          h.moodSub = "This screen can't hold the Wi-Fi here" + sig + ". The network is probably fine.";
+          h.saverStatus = "Screen off Wi-Fi";
+        } else {
+          h.title = "Weak Wi-Fi here";
+          h.moodSub = "This screen's signal is weak" + sig + ". The router is probably fine - move the screen closer.";
+          h.saverStatus = "Weak Wi-Fi here";
+        }
+        break;
+      }
+      if (g_n.authFailed) h.moodSub = "Router refused the login (check screen-user)";
       else if (g_n.lastOkMs) h.moodSub = "Last answer " + mmss(okAgo) + " ago";
       else h.moodSub = "Not reached yet";
       h.saverStatus = g_n.wifiUp ? "Router silent" : "No Wi-Fi";
@@ -422,7 +451,7 @@ void applySnapshot(uint32_t now) {
 
   // Rebuild the page only when something visible changed
   std::string devSig;
-  for (const auto& d : g_st.devices) devSig += d.name + d.conn + static_cast<char>('0' + d.signal) + (d.away ? "a" : "p");
+  for (const auto& d : g_st.devices) devSig += d.name + d.conn + static_cast<char>('0' + d.signal) + (d.away ? "a" : "p") + (d.blocked ? "b" : "");
   std::string sig = g_st.ssid + "|" + g_st.guestSsid + "|" + g_st.guestPw + "|" + std::to_string(g_st.guestOn) +
                     std::to_string(g_st.guestKnown) + "|" + devSig + "|" +
                     std::to_string(g_st.guestCount) + "|" +
@@ -551,6 +580,51 @@ void saveSettingsIfDue(uint32_t now) {
   Serial.println("settings saved");
 }
 
+// ---- BOOT button (GPIO 0; RST and download mode stay hardware functions) ----
+// short press: clock screen / wake; hold 3 s: restart; hold 10 s: factory reset
+// (saved settings and the outage log; Wi-Fi and router login are in the firmware).
+void factoryReset() {
+  Preferences p;
+  if (p.begin("screen", false)) {
+    p.clear();
+    p.end();
+  }
+  evlog::clear();
+}
+
+void pollButton(uint32_t now) {
+  static bool down = false;
+  static uint32_t since = 0;
+  static int stage = 0;  // 0 short, 1 restart armed, 2 reset armed
+  const bool pressed = digitalRead(PIN_BOOT_BUTTON) == LOW;
+  if (pressed && !down) {
+    down = true;
+    since = now;
+    stage = 0;
+  } else if (pressed && down) {
+    const uint32_t held = now - since;
+    if (stage == 0 && held >= 3000) {
+      stage = 1;
+      ui::toast("Release to restart - keep holding 10 s to reset settings");
+    } else if (stage == 1 && held >= 10000) {
+      stage = 2;
+      ui::toast("Release to reset all settings and the log");
+    }
+  } else if (!pressed && down) {
+    down = false;
+    if (now - since < 40) return;  // contact bounce
+    if (stage == 0) {
+      ui::buttonPress();
+    } else {
+      if (stage == 2) factoryReset();
+      Serial.println(stage == 2 ? "button: factory reset, restarting" : "button: restarting");
+      Serial.flush();
+      delay(200);
+      ESP.restart();
+    }
+  }
+}
+
 std::string newGuestPassword() {
   static const char* const a[] = {"Maple", "River", "Cedar", "Amber", "Coral", "Pine", "Falcon", "Otter"};
   static const char* const b[] = {"Window", "Garden", "Harbor", "Meadow", "Lantern", "Orchard"};
@@ -564,6 +638,7 @@ std::string newGuestPassword() {
 
 void setup() {
   Serial.begin(115200);
+  pinMode(PIN_BOOT_BUTTON, INPUT_PULLUP);
   Wire.begin(I2C_SDA, I2C_SCL, 400000);
   hw::backlightBegin();
   const bool disp = displayBegin();
@@ -615,6 +690,10 @@ void setup() {
     ui::toast("Checking again...");
   };
   cb.clearLog = [] { evlog::clear(); };
+  cb.blockDevice = [](const char* ip, bool block) {
+    net::request(block ? net::Action::Block : net::Action::Unblock, ip);
+    ui::toast(block ? "Blocking internet for this device..." : "Allowing internet again...");
+  };
   cb.settingsChanged = [] {
     fillAbout();
     g_saveAt = millis() + 3000;
@@ -626,6 +705,7 @@ void setup() {
 }
 
 void loop() {
+  pollButton(millis());
   tick();
   ui::tick(millis());
   lv_timer_handler();
