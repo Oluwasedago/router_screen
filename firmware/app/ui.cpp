@@ -11,8 +11,8 @@
 #include <cstring>
 #include <initializer_list>
 
-extern const uint8_t kMontserratSemiBoldTtf[];
-extern const size_t kMontserratSemiBoldTtfSize;
+extern const uint8_t kLatoRegularTtf[];
+extern const size_t kLatoRegularTtfSize;
 
 namespace ui {
 namespace {
@@ -132,6 +132,18 @@ lv_obj_t* labelAt(lv_obj_t* parent, const lv_font_t* font, lv_color_t colour, co
   return l;
 }
 
+// Content-width label that is cut with "..." only if wider than maxW. (LONG_DOT
+// on a content-width label collapses it to the dots: the "dashes" bug.)
+void fitLabel(lv_obj_t* l, int maxW) {
+  lv_point_t sz;
+  lv_text_get_size(&sz, lv_label_get_text(l), lv_obj_get_style_text_font(l, LV_PART_MAIN),
+                   lv_obj_get_style_text_letter_space(l, LV_PART_MAIN), 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  if (sz.x > maxW) {
+    lv_obj_set_width(l, maxW);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+  }
+}
+
 lv_obj_t* pill(lv_obj_t* parent, int w, int h, lv_color_t bg, lv_color_t fg, const char* text,
                const lv_font_t* font = &lv_font_montserrat_14) {
   lv_obj_t* b = plain(parent);
@@ -180,6 +192,12 @@ struct HoldState {
   void (*cb)() = nullptr;
 };
 
+struct SpeedRow {
+  lv_obj_t* fill = nullptr;   // bar fill (width = log position)
+  lv_obj_t* value = nullptr;  // "3.2 Mbit/s"
+  int barW = 0;
+};
+
 struct Gauge {
   lv_obj_t* arc = nullptr;
   lv_obj_t* value = nullptr;
@@ -213,7 +231,9 @@ struct {
   lv_obj_t* pinDots = nullptr;
   lv_obj_t* pinMsg = nullptr;
   lv_obj_t* clock = nullptr;
-  Gauge dn, up;
+  SpeedRow sdn, sup;
+  lv_obj_t* lineLbl = nullptr;
+  int shownLineDn = -2, shownLineUp = -2;
   lv_obj_t* face = nullptr;
   lv_obj_t* strip = nullptr;
   lv_obj_t* moodT = nullptr;
@@ -229,8 +249,10 @@ struct {
 
 void resetLive() {
   S.clock = S.face = S.strip = S.moodT = S.moodSub = S.saverStatus = S.saverPill = S.saverDot = S.brVal = S.pinDots = S.pinMsg = nullptr;
-  S.dn = Gauge();
-  S.up = Gauge();
+  S.sdn = SpeedRow();
+  S.sup = SpeedRow();
+  S.lineLbl = nullptr;
+  S.shownLineDn = S.shownLineUp = -2;
   for (auto& c : S.chipVal) c = nullptr;
   S.haveMood = false;
 }
@@ -384,109 +406,11 @@ void drawFace(lv_obj_t* host, model::Mood m) {
   }
 }
 
-// ---- Gauge ----
-constexpr double kS = kCardW / 200.0;
-constexpr int kArcW = 12;
-const int kR = static_cast<int>(68 * kS + 0.5);
-constexpr int kCx = kCardW / 2;
-constexpr int kCy = 98;
-
-Gauge makeGauge(lv_obj_t* parent, int x, bool down) {
-  Gauge g;
-  lv_obj_t* c = card(parent, x, kTop, kCardW, kGaugeH);
-  const lv_color_t col = down ? P.acc : P.pur;
-
-  g.arc = lv_arc_create(c);
-  const int d = 2 * kR + kArcW;
-  lv_obj_set_size(g.arc, d, d);
-  lv_obj_set_pos(g.arc, kCx - d / 2, kCy - d / 2);
-  lv_arc_set_rotation(g.arc, 0);
-  lv_arc_set_bg_angles(g.arc, 135, 45);  // 270 degrees, start lower-left, clockwise
-  lv_arc_set_range(g.arc, 0, 1000);
-  lv_arc_set_value(g.arc, 0);
-  lv_obj_remove_flag(g.arc, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_arc_color(g.arc, P.track, LV_PART_MAIN);
-  lv_obj_set_style_arc_width(g.arc, kArcW, LV_PART_MAIN);
-  lv_obj_set_style_arc_rounded(g.arc, true, LV_PART_MAIN);
-  lv_obj_set_style_arc_color(g.arc, col, LV_PART_INDICATOR);
-  lv_obj_set_style_arc_width(g.arc, kArcW, LV_PART_INDICATOR);
-  lv_obj_set_style_arc_rounded(g.arc, true, LV_PART_INDICATOR);
-  lv_obj_set_style_bg_color(g.arc, lv_color_white(), LV_PART_KNOB);
-  lv_obj_set_style_border_color(g.arc, col, LV_PART_KNOB);
-  lv_obj_set_style_border_width(g.arc, 4, LV_PART_KNOB);
-  lv_obj_set_style_pad_all(g.arc, 1, LV_PART_KNOB);
-
-  g.value = label(c, &lv_font_montserrat_36, P.ink, "0");
-  lv_obj_align(g.value, LV_ALIGN_TOP_MID, 0, kCy - 24);
-  lv_obj_t* unit = label(c, &lv_font_montserrat_12, P.mut, "Mbit/s in use");
-  lv_obj_align(unit, LV_ALIGN_TOP_MID, 0, kCy + 16);
-  for (auto& m : g.marks) m = label(c, &lv_font_montserrat_10, P.mut, "");
-  // Contracted line rate: a ring marker on the arc (placed in setGauge).
-  g.lineDot = plain(c);
-  lv_obj_set_size(g.lineDot, kArcW + 6, kArcW + 6);
-  lv_obj_set_style_radius(g.lineDot, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_border_color(g.lineDot, P.ink, 0);
-  lv_obj_set_style_border_width(g.lineDot, 3, 0);
-  lv_obj_add_flag(g.lineDot, LV_OBJ_FLAG_HIDDEN);
-
-  lv_obj_t* cap = plain(c);
-  lv_obj_set_size(cap, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_set_flex_flow(cap, LV_FLEX_FLOW_ROW);
-  lv_obj_set_style_pad_column(cap, 6, 0);
-  lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -8);
-  lv_obj_t* name = label(cap, &lv_font_montserrat_12, P.ink, down ? "DOWNLOAD" : "UPLOAD");
-  lv_obj_set_style_text_letter_space(name, 1, 0);
-  g.capScale = label(cap, &lv_font_montserrat_12, P.mut, "");
-  return g;
-}
-
-void placeMarks(Gauge& g, const model::Scale& s) {
-  const double r = (68 + 19) * kS;
-  for (int i = 0; i < 5; ++i) {
-    lv_label_set_text_fmt(g.marks[i], "%d", s.marks[i]);
-    const double a = (135 + 270.0 * i / 4) * M_PI / 180.0;
-    lv_obj_align(g.marks[i], LV_ALIGN_CENTER, static_cast<int>(lround(kCx + r * cos(a))) - kCardW / 2,
-                 static_cast<int>(lround(kCy + r * sin(a))) - kGaugeH / 2);
-  }
-}
-
 void fmtRate(char* out, size_t n, double v, bool off) {
   if (off) snprintf(out, n, "-");
   else if (v < 0.05) snprintf(out, n, "0");
   else if (v < 10) snprintf(out, n, "%.1f", v);
   else snprintf(out, n, "%d", static_cast<int>(lround(v)));
-}
-
-// The needle is live usage; the caption and the ring marker show the
-// contracted line rate the router reports (user request: both on Home).
-void setGauge(Gauge& g, double mbps, double base, int lineMbps, bool off) {
-  if (!g.arc) return;
-  const model::Scale& s = model::scaleFor(base);
-  const bool scaleChanged = s.top != g.top;
-  if (scaleChanged) {
-    g.top = s.top;
-    placeMarks(g, s);
-  }
-  if (scaleChanged || lineMbps != g.line) {
-    g.line = lineMbps;
-    if (lineMbps > 0) {
-      lv_label_set_text_fmt(g.capScale, "line %d Mbit/s", lineMbps);
-      const double a = (135 + 270.0 * model::gaugeFraction(lineMbps, s)) * M_PI / 180.0;
-      const int sz = kArcW + 6;
-      lv_obj_set_pos(g.lineDot, static_cast<int>(lround(kCx + kR * cos(a))) - sz / 2,
-                     static_cast<int>(lround(kCy + kR * sin(a))) - sz / 2);
-      lv_obj_remove_flag(g.lineDot, LV_OBJ_FLAG_HIDDEN);
-    } else {
-      lv_label_set_text(g.capScale, "line -");
-      lv_obj_add_flag(g.lineDot, LV_OBJ_FLAG_HIDDEN);
-    }
-  }
-  const double f = off ? 0 : model::gaugeFraction(mbps, s);
-  lv_arc_set_value(g.arc, static_cast<int32_t>(lround(f * 1000)));
-  lv_obj_set_style_arc_opa(g.arc, f > 0.003 ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_INDICATOR);
-  char buf[12];
-  fmtRate(buf, sizeof buf, mbps, off);
-  if (strcmp(lv_label_get_text(g.value), buf) != 0) lv_label_set_text(g.value, buf);
 }
 
 bool routerOff() {
@@ -536,10 +460,9 @@ lv_obj_t* ssidPill(lv_obj_t* parent, const char* text, lv_color_t fg) {
   lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(p, 8, 0);
   lv_obj_set_style_pad_ver(p, 3, 0);
-  lv_obj_t* l = label(p, &lv_font_montserrat_10, fg, "");
+  lv_obj_t* l = label(p, &lv_font_montserrat_12, fg, "");
   lv_label_set_text_fmt(l, LV_SYMBOL_WIFI " %s", text);
-  lv_obj_set_style_max_width(l, 110, 0);
-  lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+  fitLabel(l, 120);
   return p;
 }
 
@@ -582,38 +505,101 @@ void buildTop(lv_obj_t* scr) {
 }
 
 // ---- Home ----
+// Status first (what a glance needs: is the internet OK?), live speed second.
+// The speed bars use a log scale from 0.1 Mbit/s to the line's usable rate, so
+// everyday use (0.2-5 Mbit/s) visibly moves them and a full download still
+// reaches the end. User request 2026-12-12 (the old round gauges hardly moved).
+constexpr int kStatusH = 158, kSpeedY = kTop + kStatusH + 8;
+constexpr double kLogLo = 0.1;  // Mbit/s at the bar's start
+
+double logPos(double mbps, double top) {
+  if (top <= kLogLo * 2) top = 100;
+  if (mbps <= kLogLo) return 0;
+  const double f = log10(mbps / kLogLo) / log10(top / kLogLo);
+  return f < 0 ? 0 : f > 1 ? 1 : f;
+}
+
+SpeedRow speedRow(lv_obj_t* card, int y, bool down) {
+  SpeedRow r;
+  const lv_color_t col = down ? P.acc : P.pur;
+  lv_obj_t* ic = label(card, &lv_font_montserrat_16, col, down ? LV_SYMBOL_DOWN : LV_SYMBOL_UP);
+  lv_obj_set_pos(ic, 12, y - 9);
+  labelAt(card, &lv_font_montserrat_14, P.ink, down ? "Down" : "Up", 34, y - 8);
+  constexpr int bx = 82;
+  r.barW = kBodyW - bx - 110;
+  lv_obj_t* track = box(card, bx, y - 5, r.barW, 10);
+  fill(track, P.track);
+  lv_obj_set_style_radius(track, 5, 0);
+  r.fill = box(track, 0, 0, 0, 10);
+  fill(r.fill, col);
+  lv_obj_set_style_radius(r.fill, 5, 0);
+  r.value = label(card, &lv_font_montserrat_16, P.ink, "-");
+  lv_obj_set_width(r.value, 96);
+  lv_obj_set_style_text_align(r.value, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_set_pos(r.value, kBodyW - 12 - 96, y - 10);
+  return r;
+}
+
+void setSpeed(SpeedRow& r, double mbps, int line, bool off) {
+  if (!r.fill) return;
+  const int w = off ? 0 : static_cast<int>(lround(logPos(mbps, line > 0 ? line : 100) * r.barW));
+  lv_obj_set_width(r.fill, w > 0 && w < 10 ? 10 : w);
+  char v[24], n[16];
+  fmtRate(n, sizeof n, mbps, off);
+  snprintf(v, sizeof v, off ? "%s" : "%s Mbit/s", n);
+  if (strcmp(lv_label_get_text(r.value), v) != 0) lv_label_set_text(r.value, v);
+}
+
 void buildHome(lv_obj_t* scr) {
   lv_obj_t* home = box(scr, kBodyX, 0, kBodyW, kH);
   lv_obj_add_flag(home, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-  S.dn = makeGauge(home, 0, true);
-  S.up = makeGauge(home, kCardW + 10, false);
 
-  const int y = kTop + kGaugeH + kGap;
-  S.strip = card(home, 0, y, kBodyW, kStripH);
+  // Status panel
+  S.strip = card(home, 0, kTop, kBodyW, kStatusH);
   lv_obj_set_style_border_side(S.strip, LV_BORDER_SIDE_LEFT, 0);
-  lv_obj_set_style_border_width(S.strip, 5, 0);
+  lv_obj_set_style_border_width(S.strip, 6, 0);
   onClick(S.strip, [](lv_event_t*) {
     if (S.cb.moodTap) S.cb.moodTap();
     else go(Page::Diagnose);
   });
-  S.face = box(S.strip, 8, (kStripH - 46) / 2, 46, 46);
-
-  const int chipW = 54, chipGap = 6, chipX0 = kBodyW - 10 - 3 * chipW - 2 * chipGap;
-  const int textX = 8 + 46 + 10;
-  S.moodT = labelAt(S.strip, &lv_font_montserrat_16, P.ink, "", textX, 9, chipX0 - textX - 8);
-  S.moodSub = labelAt(S.strip, &lv_font_montserrat_12, P.mut, "", textX, 29);
-  lv_obj_set_size(S.moodSub, chipX0 - textX - 8, 28);
+  S.face = box(S.strip, 14, (kStatusH - 104) / 2, 104, 104);
+  constexpr int tx = 134, tw = kBodyW - tx - 12;
+  S.moodT = labelAt(S.strip, &lv_font_montserrat_28, P.ink, "", tx, 14, tw);
+  S.moodSub = labelAt(S.strip, &lv_font_montserrat_14, P.mut, "", tx, 50);
+  lv_obj_set_size(S.moodSub, tw, 36);
   lv_label_set_long_mode(S.moodSub, LV_LABEL_LONG_DOT);
-
-  const char* const names[3] = {"DEVICES", "LATENCY", "RADIOS"};
+  const char* const names[3] = {"PING", "DEVICES", "WI-FI"};
+  constexpr int chipW = (tw - 16) / 3;
   for (int i = 0; i < 3; ++i) {
-    lv_obj_t* c = box(S.strip, chipX0 + i * (chipW + chipGap), (kStripH - 44) / 2, chipW, 44);
-    fill(c, P.bg);
-    lv_obj_set_style_radius(c, 10, 0);
-    S.chipVal[i] = label(c, &lv_font_montserrat_16, P.ink, "-");
+    lv_obj_t* ch = box(S.strip, tx + i * (chipW + 8), kStatusH - 14 - 44, chipW, 44);
+    fill(ch, P.bg);
+    lv_obj_set_style_radius(ch, 10, 0);
+    S.chipVal[i] = label(ch, &lv_font_montserrat_16, P.ink, "-");
     lv_obj_align(S.chipVal[i], LV_ALIGN_TOP_MID, 0, 5);
-    lv_obj_t* n = label(c, &lv_font_montserrat_10, P.mut, names[i]);
+    lv_obj_t* n = label(ch, &lv_font_montserrat_10, P.mut, names[i]);
+    lv_obj_set_style_text_letter_space(n, 1, 0);
     lv_obj_align(n, LV_ALIGN_BOTTOM_MID, 0, -5);
+  }
+
+  // Speed panel
+  lv_obj_t* sp = card(home, 0, kSpeedY, kBodyW, kBodyBottom - kSpeedY);
+  lv_obj_t* h = labelAt(sp, &lv_font_montserrat_10, P.mut, "SPEED NOW", 12, 8);
+  lv_obj_set_style_text_letter_space(h, 1, 0);
+  S.lineLbl = label(sp, &lv_font_montserrat_10, P.mut, "");
+  lv_obj_align(S.lineLbl, LV_ALIGN_TOP_RIGHT, -12, 8);
+  S.sdn = speedRow(sp, 38, true);
+  S.sup = speedRow(sp, 66, false);
+  // log-scale marks under the up bar
+  constexpr int bx = 82;
+  const int bw = S.sup.barW;
+  const int line = S.st->lineKnown ? S.st->lineDn : 100;
+  static const double marks[] = {1, 10, 100};
+  for (double m : marks) {
+    if (m >= line) break;
+    char t[8];
+    snprintf(t, sizeof t, "%g", m);
+    lv_obj_t* l = label(sp, &lv_font_montserrat_10, P.mut, t);
+    lv_obj_set_pos(l, bx + static_cast<int>(logPos(m, line) * bw) - 4, 78);
   }
 }
 
@@ -1274,73 +1260,61 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
 }
 
 // ---- Screensaver ----
-// Montserrat metrics (units per 1000): widest time "00:00" advances 2936, digits
-// are ~700 tall, and the line box puts their top 268 below the label's top.
-// At 168 px with -8 letter spacing "00:00" is ~461 px wide, digits ~118 px tall.
+// A calm bedside-clock look: large Lato Regular time (tabular digits, so it
+// never jiggles), the date under it, and one quiet status line with a coloured
+// dot. Off-white on near-black. Lato metrics per 1000 units: digit 580, colon
+// 252, cap height 716, ascent 987, so "00:00" at 168 px is ~432 px wide and
+// the digits ~120 px tall, starting 45 px below the label's top.
 constexpr int kClockPx = 168;
-constexpr int kClockSpace = -8;
-constexpr int kDigitTop = 268 * kClockPx / 1000;   // empty line-box space above the digits
-constexpr int kDigitH = 700 * kClockPx / 1000;
-constexpr int kRowH = 72, kRowGap = 26;            // face + status row under the clock
-constexpr int kDigitY = (kH - 14 - kDigitH - kRowGap - kRowH) / 2;  // centre the block (14 = "touch to wake")
+constexpr int kDigitTop = (987 - 716) * kClockPx / 1000;
+constexpr int kDigitH = 716 * kClockPx / 1000;
+constexpr int kDatePx = 24, kStatusPx = 18;
+constexpr int kBlockH = kDigitH + 24 + kDatePx + 16 + kStatusPx;
+constexpr int kDigitY = (kH - kBlockH) / 2 - 6;
 
-const lv_font_t* clockFont() {
-  static const lv_font_t* f = nullptr;
-  static bool tried = false;
-  if (!tried) {
-    tried = true;
-    f = lv_tiny_ttf_create_data(kMontserratSemiBoldTtf, kMontserratSemiBoldTtfSize, kClockPx);
+const lv_font_t* latoFont(int px, const lv_font_t* fallback) {
+  struct Slot { int px; const lv_font_t* f; };
+  static Slot slots[3] = {};
+  for (auto& s : slots) {
+    if (s.px == px) return s.f ? s.f : fallback;
+    if (!s.px) {
+      s.px = px;
+      s.f = lv_tiny_ttf_create_data(kLatoRegularTtf, kLatoRegularTtfSize, px);
+      return s.f ? s.f : fallback;
+    }
   }
-  return f ? f : &lv_font_montserrat_48;
+  return fallback;
 }
 
 void buildSaver(lv_obj_t* scr) {
-  fill(scr, lv_color_hex(0x0E0612));
+  fill(scr, lv_color_hex(0x09090C));
   if (S.power == Power::Off) return;
   const model::Mood m = S.st->home.mood;
-  // Clock first: readable from across the room (user request; much larger than
-  // the simulator's 82 px). TinyTTF draws Montserrat SemiBold at 168 px, nearly
-  // the full width, in pure white. The clock and the face/status row below it
-  // are centred as one block.
-  S.clock = label(scr, clockFont(), lv_color_white(), S.st->home.clock);
-  lv_obj_set_style_text_letter_space(S.clock, kClockSpace, 0);
-  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, kDigitY - kDigitTop);
-
-  lv_obj_t* row = plain(scr);
-  lv_obj_set_size(row, LV_SIZE_CONTENT, kRowH);
-  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, kDigitY + kDigitH + kRowGap);
-  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(row, 16, 0);
-  S.face = plain(row);
-  lv_obj_set_size(S.face, kRowH, kRowH);
-  drawFace(S.face, m);
   S.shownMood = m;
   S.haveMood = true;
-  lv_obj_t* col = plain(row);
-  lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(col, 8, 0);
-  S.saverPill = plain(col);
+
+  S.clock = label(scr, latoFont(kClockPx, &lv_font_montserrat_48), lv_color_hex(0xECECEF), S.st->home.clock);
+  lv_obj_set_style_text_letter_space(S.clock, -2, 0);
+  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, kDigitY - kDigitTop);
+
+  lv_obj_t* date = label(scr, latoFont(kDatePx, &lv_font_montserrat_20), lv_color_hex(0x9B9BA5), S.st->dateText.c_str());
+  fitLabel(date, kW - 40);
+  lv_obj_align(date, LV_ALIGN_TOP_MID, 0, kDigitY + kDigitH + 24 - (987 - 716) * kDatePx / 1000);
+
+  // status: coloured dot + text, centred as one row
+  S.saverPill = plain(scr);
   lv_obj_set_size(S.saverPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  fill(S.saverPill, moodColour(m), 46);
-  lv_obj_set_style_radius(S.saverPill, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_pad_hor(S.saverPill, 14, 0);
-  lv_obj_set_style_pad_ver(S.saverPill, 7, 0);
   lv_obj_set_flex_flow(S.saverPill, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(S.saverPill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(S.saverPill, 9, 0);
+  lv_obj_set_flex_align(S.saverPill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(S.saverPill, 10, 0);
+  lv_obj_align(S.saverPill, LV_ALIGN_TOP_MID, 0, kDigitY + kDigitH + 24 + kDatePx + 16);
   S.saverDot = plain(S.saverPill);
-  lv_obj_set_size(S.saverDot, 9, 9);
+  lv_obj_set_size(S.saverDot, 8, 8);
   fill(S.saverDot, moodColour(m));
   lv_obj_set_style_radius(S.saverDot, LV_RADIUS_CIRCLE, 0);
-  S.saverStatus = label(S.saverPill, &lv_font_montserrat_18, moodColour(m), S.st->home.saverStatus.c_str());
-  lv_obj_t* date = label(col, &lv_font_montserrat_18, lv_color_hex(0xB9AFC0), S.st->dateText.c_str());
-  lv_obj_set_style_max_width(date, kW - kRowH - 16 - 40, 0);
-  lv_label_set_long_mode(date, LV_LABEL_LONG_DOT);
-  lv_obj_t* tap = label(scr, &lv_font_montserrat_10, P.mut, "touch to wake");
-  lv_obj_set_style_text_opa(tap, 153, 0);
-  lv_obj_align(tap, LV_ALIGN_BOTTOM_MID, 0, -10);
+  S.saverStatus = label(S.saverPill, latoFont(kStatusPx, &lv_font_montserrat_16), lv_color_hex(0x7D7D88),
+                        S.st->home.saverStatus.c_str());
+  fitLabel(S.saverStatus, kW - 60);
 }
 
 bool inNight() {
@@ -1390,13 +1364,16 @@ void doRebuild() {
 
 void applyBacklight() {
   const bool night = inNight();
-  constexpr int kNightLevel = 20, kSaverDay = 60;
+  constexpr int kNightLevel = 20, kSaverDay = 40;
   int b = S.st->brightness;
   if (b < kMinBrightness) b = kMinBrightness;
   if (S.power == Power::Off) b = 0;
-  // Saver: the clock must read from across the room, so by day it keeps at
-  // least kSaverDay (was 15 %, too dim); at night it stays at the night level.
-  else if (S.power == Power::Saver) b = night ? kNightLevel : (b > kSaverDay ? b : kSaverDay);
+  // Saver: at most kSaverDay by day (60 was a little bright), the night level
+  // at night; never brighter than the user's own setting.
+  else if (S.power == Power::Saver) {
+    const int cap = night ? kNightLevel : kSaverDay;
+    if (b > cap) b = cap;
+  }
   else if (night) b = kNightLevel;
   if (b != S.backlight) {
     S.backlight = b;
@@ -1425,15 +1402,21 @@ void refresh() {
   if (S.clock && strcmp(lv_label_get_text(S.clock), d.clock) != 0) lv_label_set_text(S.clock, d.clock);
 
   if (S.power != Power::Active) {
-    if (S.face && (!S.haveMood || S.shownMood != d.mood)) S.needRebuild = true;
+    if (S.saverDot && (!S.haveMood || S.shownMood != d.mood)) S.needRebuild = true;
     if (S.saverStatus && strcmp(lv_label_get_text(S.saverStatus), d.saverStatus.c_str()) != 0)
       lv_label_set_text(S.saverStatus, d.saverStatus.c_str());
     return;
   }
   if (S.page != Page::Home || !S.strip) return;
   const bool off = routerOff();
-  setGauge(S.dn, d.downMbps, d.downBase, st.lineKnown ? st.lineDn : 0, off);
-  setGauge(S.up, d.upMbps, d.upBase, st.lineKnown ? st.lineUp : 0, off);
+  setSpeed(S.sdn, d.downMbps, st.lineKnown ? st.lineDn : 0, off);
+  setSpeed(S.sup, d.upMbps, st.lineKnown ? st.lineUp : 0, off);
+  if (S.lineLbl && (S.shownLineDn != st.lineDn || S.shownLineUp != st.lineUp)) {
+    S.shownLineDn = st.lineDn;
+    S.shownLineUp = st.lineUp;
+    if (st.lineKnown) lv_label_set_text_fmt(S.lineLbl, "full bar = your line, %d / %d Mbit/s", st.lineDn, st.lineUp);
+    else lv_label_set_text(S.lineLbl, "line speed not known yet");
+  }
   if (!S.haveMood || S.shownMood != d.mood) {
     S.haveMood = true;
     S.shownMood = d.mood;
@@ -1443,10 +1426,10 @@ void refresh() {
   }
   if (strcmp(lv_label_get_text(S.moodSub), d.moodSub.c_str()) != 0) lv_label_set_text(S.moodSub, d.moodSub.c_str());
   char b[16];
-  if (d.devices >= 0) snprintf(b, sizeof b, "%d", d.devices);
+  if (d.latencyMs >= 0) snprintf(b, sizeof b, "%d ms", d.latencyMs);
   else snprintf(b, sizeof b, "-");
   if (strcmp(lv_label_get_text(S.chipVal[0]), b) != 0) lv_label_set_text(S.chipVal[0], b);
-  if (d.latencyMs >= 0) snprintf(b, sizeof b, "%d ms", d.latencyMs);
+  if (d.devices >= 0) snprintf(b, sizeof b, "%d", d.devices);
   else snprintf(b, sizeof b, "-");
   if (strcmp(lv_label_get_text(S.chipVal[1]), b) != 0) lv_label_set_text(S.chipVal[1], b);
   if (d.radiosOn >= 0) snprintf(b, sizeof b, "%d/%d", d.radiosOn, d.radiosTotal);

@@ -305,7 +305,7 @@ void applySnapshot(uint32_t now) {
       std::string t = g_n.haveLink && !g_n.link.accessType.empty() ? g_n.link.accessType : "Internet";
       h.moodSub = t + " online" + (g_n.checksRun && g_n.internetOk ? " - ping " + std::to_string(g_n.pingMs) + " ms" : std::string()) +
                   " - router up " + uptimeText(g_n.info.uptimeSeconds);
-      h.saverStatus = "Connected";
+      h.saverStatus = g_n.checksRun && g_n.internetOk ? "Online  \u00B7  " + std::to_string(g_n.pingMs) + " ms" : "Online";
       break;
     }
     case Mood::Meh:
@@ -450,7 +450,7 @@ void updateClock() {
     strftime(h.clock, sizeof h.clock, "%H:%M", &lt);
     h.minuteOfDay = lt.tm_hour * 60 + lt.tm_min;
     char d[40];
-    strftime(d, sizeof d, "%A %d %B", &lt);
+    strftime(d, sizeof d, "%A, %d %B", &lt);
     g_st.dateText = d;
   } else {
     snprintf(h.clock, sizeof h.clock, "--:--");
