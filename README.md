@@ -2,7 +2,7 @@
 
 Your own personal router screen: a small ESP32-S3 touch display that sits beside your home router and shows what is really going on.
 
-> **Status: design and simulator stage.** The UI is designed and runs in a browser simulator. A mock router and the router client are being built on the PC. The firmware is a skeleton. Nothing here has been run on real hardware or a real router yet.
+> **Status: running on the board.** The firmware (`firmware/app`, env `home`) runs on a Waveshare ESP32-S3-Touch-LCD-3.5-C with live data from a FRITZ!Box 5690 Pro over Wi-Fi. Other FRITZ!Box models and other TR-064 routers are untested.
 
 ![Home screen](media/home.png)
 
@@ -33,10 +33,25 @@ Your own personal router screen: a small ESP32-S3 touch display that sits beside
 
 Open `simulator/index.html` in any modern browser. The controls let you switch line types, simulate faults, knock on the wall, skip time and see the energy estimate. All data in it is made-up example data.
 
-## Hardware (planned)
+## Set it up for your own network
+
+Nothing about your network is in the code. Everything specific lives in one ignored file.
+
+1. Copy `firmware/include/secrets.example.h` to `firmware/include/secrets.h` and fill in:
+   - `WIFI_SSID` / `WIFI_PASSWORD`: the Wi-Fi the screen joins (2.4 GHz). If you have a repeater, give it the same name and password; the screen picks the strongest one.
+   - `ROUTER_HOST`: the router's address (FRITZ!Box: `192.168.178.1`).
+   - `ROUTER_USER` / `ROUTER_PASS`: a router user for the screen. On a FRITZ!Box: System > FRITZ!Box Users, add a user with the "FRITZ!Box settings" right, and allow access from the home network (Home Network > Network > Network Settings > "Allow access for applications", TR-064).
+   - `REBOOT_PIN`: digits needed on the screen to reboot the router or block a device. Leave empty to disable reboot.
+2. Build and flash with PlatformIO (on Windows from PowerShell, not Git Bash):
+   `pio run -e home -t upload --upload-port COM4` (use your own port).
+3. If the Wi-Fi name or password changes later, edit `secrets.h` and flash again. Nothing else changes.
+
+Printable manual and button labels: [docs/print/](docs/print/) (open in a browser, print to PDF).
+
+## Hardware
 
 - Waveshare ESP32-S3-Touch-LCD-3.5 (3.5", 480×320 capacitive touch, landscape).
-- A router that exposes TR-064 (targets a FRITZ!Box; not yet tested against a real one).
+- A router that exposes TR-064 (tested on a FRITZ!Box 5690 Pro, FRITZ!OS 8.03).
 
 Details and open questions are in [docs/hardware.md](docs/hardware.md).
 

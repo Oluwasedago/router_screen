@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Router screen button labels</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { font: 10pt/1.35 "Segoe UI", Arial, sans-serif; color: #111; margin: 0; }
+  h1 { font-size: 14pt; margin: 0 0 1mm; }
+  .hint { color: #555; margin: 0 0 5mm; }
+  h2 { font-size: 10.5pt; margin: 6mm 0 2mm; color: #333; }
+  .row { display: flex; flex-wrap: wrap; gap: 4mm; align-items: flex-start; }
+  /* small tags to stick right next to each button */
+  .tag { border: 0.4pt dashed #999; padding: 1.5mm; }
+  .s > div, .m > div { font-weight: 800; letter-spacing: .04em; color: #fff; border-radius: 1.2mm;
+             display: flex; align-items: center; justify-content: center; }
+  .s div { width: 16mm; height: 7mm; font-size: 10pt; }
+  .m div { width: 22mm; height: 9mm; font-size: 13pt; }
+  .rst { background: #c62828; } .boot { background: #1f5fbf; } .pwr { background: #333; }
+  /* help card for the back or the side of the case */
+  .card { width: 90mm; border: 1pt solid #111; border-radius: 2.5mm; padding: 3mm 3.5mm; }
+  .card h3 { margin: 0 0 1.5mm; font-size: 11pt; }
+  .card table { border-collapse: collapse; width: 100%; }
+  .card td { padding: 1mm 1mm; vertical-align: top; border-top: 0.4pt solid #ccc; font-size: 8.8pt; }
+  .k { display: inline-block; color: #fff; font-weight: 800; border-radius: 1mm; padding: 0 1.4mm; font-size: 8.5pt; }
+  .card .foot { font-size: 7.8pt; color: #555; margin-top: 1.5mm; }
+</style>
+</head>
+<body>
+<h1>Button labels</h1>
+<p class="hint">Cut along the dashed lines and stick each tag right next to its button on the case. Use clear tape over them so they last. Then you can say on the phone: "press the <b>red</b> button".</p>
+
+<h2>Tags, small (for the edge of the case)</h2>
+<div class="row">
+  <div class="tag s"><div class="rst">RST</div></div>
+  <div class="tag s"><div class="boot">BOOT</div></div>
+  <div class="tag s"><div class="pwr">PWR</div></div>
+  <div class="tag s"><div class="rst">RST</div></div>
+  <div class="tag s"><div class="boot">BOOT</div></div>
+  <div class="tag s"><div class="pwr">PWR</div></div>
+</div>
+
+<h2>Tags, larger (for the back)</h2>
+<div class="row">
+  <div class="tag m"><div class="rst">RST</div></div>
+  <div class="tag m"><div class="boot">BOOT</div></div>
+  <div class="tag m"><div class="pwr">PWR</div></div>
+  <div class="tag m"><div class="rst">RST</div></div>
+  <div class="tag m"><div class="boot">BOOT</div></div>
+  <div class="tag m"><div class="pwr">PWR</div></div>
+</div>
+
+<h2>Help card (stick on the back of the screen)</h2>
+<div class="row">
+  <div class="card tag">
+    <h3>Screen buttons</h3>
+    <table>
+      <tr><td><span class="k rst">RST</span> red</td><td><b>Screen frozen?</b> Press once. Restarts at once, settings kept.</td></tr>
+      <tr><td><span class="k boot">BOOT</span> blue</td><td>Press once: clock / wake.<br>Hold 3 s: restart.<br>Hold 10 s: reset settings and log.</td></tr>
+      <tr><td><span class="k pwr">PWR</span> black</td><td>Hold to switch off, press to switch on.</td></tr>
+      <tr><td>Router down?</td><td>Screen: Actions &rsaquo; Reboot router (PIN), or unplug the router for 10 s.</td></tr>
+    </table>
+    <div class="foot">"Weak Wi-Fi here" = only the screen is affected; the internet is probably fine.</div>
+  </div>
+  <div class="card tag">
+    <h3>Screen buttons</h3>
+    <table>
+      <tr><td><span class="k rst">RST</span> red</td><td><b>Screen frozen?</b> Press once. Restarts at once, settings kept.</td></tr>
+      <tr><td><span class="k boot">BOOT</span> blue</td><td>Press once: clock / wake.<br>Hold 3 s: restart.<br>Hold 10 s: reset settings and log.</td></tr>
+      <tr><td><span class="k pwr">PWR</span> black</td><td>Hold to switch off, press to switch on.</td></tr>
+      <tr><td>Router down?</td><td>Screen: Actions &rsaquo; Reboot router (PIN), or unplug the router for 10 s.</td></tr>
+    </table>
+    <div class="foot">"Weak Wi-Fi here" = only the screen is affected; the internet is probably fine.</div>
+  </div>
+</div>
+</body>
+</html>

@@ -62,6 +62,7 @@ bool down(tr064::Result r) {
 // requests). The router counts as silent after 3 failures in a row (~10 s).
 constexpr int kDownAfter = 3;
 int g_failsInRow = 0;
+uint32_t g_offSince = 0, g_lastBegin = 0;  // Wi-Fi rejoin watchdog (pollTask)
 
 void markResult(tr064::Result r) {
   if (r == tr064::Result::Ok) g_failsInRow = 0;
@@ -292,9 +293,21 @@ void pollTask(void*) {
       if (!wifi) s.routerReachable = false;
     });
     if (!wifi) {
+      // The stack's own auto-reconnect can give up (seen when the repeater
+      // restarted). Off Wi-Fi for 20 s: start a fresh join, which also scans
+      // and picks the strongest access point again.
+      const uint32_t now = millis();
+      if (!g_offSince) g_offSince = now;
+      if (now - g_offSince > 20000 && now - g_lastBegin > 20000) {
+        Serial.println("wifi: still off after 20 s, joining again");
+        g_lastBegin = now;
+        WiFi.disconnect(false, false);
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      }
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
+    g_offSince = 0;
     // Stuck on a far access point? After 2 min below -80 dBm, reconnect so the
     // strongest one (router or repeater) is picked again. At most every 10 min.
     {
@@ -504,7 +517,9 @@ void begin() {
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
     Serial.printf("wifi: disconnected, reason %u\n", info.wifi_sta_disconnected.reason);
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { Serial.println("wifi: got IP"); },
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+    Serial.printf("wifi: got IP via %s, %d dBm\n", WiFi.BSSIDstr().c_str(), static_cast<int>(WiFi.RSSI()));
+  },
                ARDUINO_EVENT_WIFI_STA_GOT_IP);
   // One scan at boot: does the configured network appear, and on which channel? (names are not printed)
   const int n = WiFi.scanNetworks();
@@ -512,9 +527,9 @@ void begin() {
   for (int i = 0; i < n; ++i)
     if (WiFi.SSID(i) == WIFI_SSID) {
       seen = true;
-      Serial.printf("wifi scan: configured network seen, ch %ld, %ld dBm, auth %d\n",
-                    static_cast<long>(WiFi.channel(i)), static_cast<long>(WiFi.RSSI(i)),
-                    static_cast<int>(WiFi.encryptionType(i)));
+      Serial.printf("wifi scan: configured network seen, %s, ch %ld, %ld dBm, auth %d\n",
+                    WiFi.BSSIDstr(i).c_str(), static_cast<long>(WiFi.channel(i)),
+                    static_cast<long>(WiFi.RSSI(i)), static_cast<int>(WiFi.encryptionType(i)));
     }
   if (!seen) Serial.printf("wifi scan: %d networks, configured network NOT seen on 2.4 GHz\n", n);
   WiFi.scanDelete();
