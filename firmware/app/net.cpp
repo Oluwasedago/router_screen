@@ -31,6 +31,7 @@ Snapshot g_snap;  // guarded by g_mu
 tr064::ArduinoTransport g_transport(ROUTER_HOST, 49000, 3000);
 tr064::Client* g_client = nullptr;
 model::RateMeter g_rxMeter, g_txMeter;
+bool g_onlineRateOk = true;  // cleared if the router lacks X_AVM-DE_GetOnlineMonitor
 
 template <typename F>
 void edit(F f) {
@@ -177,8 +178,20 @@ void pollTask(void*) {
           s.haveWan = true;
         });
 
-      uint32_t rx = 0, tx = 0;
-      if (c.getTotalBytes(rx, tx) == tr064::Result::Ok) {
+      // Prefer the router's own rate (AVM online monitor); fall back to the
+      // 32-bit totals (other routers, the mock). The 5690 Pro refreshes its
+      // totals only every ~5 s, so totals polled every 2 s jump between 0 and 2.5x.
+      uint32_t rx = 0, tx = 0, rxRate = 0, txRate = 0;
+      const tr064::Result om = g_onlineRateOk ? c.getOnlineRate(rxRate, txRate) : tr064::Result::NoService;
+      if (om == tr064::Result::Fault || om == tr064::Result::NoService || om == tr064::Result::BadResponse)
+        g_onlineRateOk = false;  // not offered: use the totals from now on
+      if (om == tr064::Result::Ok) {
+        edit([&](Snapshot& s) {
+          s.rateValid = true;
+          s.downMbps = rxRate * 8.0 / 1e6;
+          s.upMbps = txRate * 8.0 / 1e6;
+        });
+      } else if (!g_onlineRateOk && c.getTotalBytes(rx, tx) == tr064::Result::Ok) {
         const uint32_t now = millis();
         const bool a = g_rxMeter.sample(rx, now), b = g_txMeter.sample(tx, now);
         edit([&](Snapshot& s) {

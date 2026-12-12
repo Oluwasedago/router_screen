@@ -263,6 +263,21 @@ Result Client::getTotalBytes(uint32_t& received, uint32_t& sent) {
   return r;
 }
 
+Result Client::getOnlineRate(uint32_t& rx, uint32_t& tx) {
+  Args a;
+  const Result r = call(kWanCommon, "X_AVM-DE_GetOnlineMonitor", {{"NewSyncGroupIndex", "0"}}, a);
+  if (r != Result::Ok) return r;
+  // Comma-separated history, newest first: "3225,3273,8717,..."
+  auto first = [&](const char* key) -> uint32_t {
+    const std::string v = get(a, key);
+    return static_cast<uint32_t>(strtoul(v.c_str(), nullptr, 10));
+  };
+  if (get(a, "Newds_current_bps").empty()) return Result::BadResponse;
+  rx = first("Newds_current_bps");
+  tx = first("Newus_current_bps");
+  return r;
+}
+
 Result Client::getHostCount(int& o) {
   Args a;
   const Result r = call(kHosts, "GetHostNumberOfEntries", {}, a);

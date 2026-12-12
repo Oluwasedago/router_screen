@@ -129,7 +129,7 @@ def router_sticker(m):
   <div class="txt">
     <div class="head">Home Wi-Fi</div>
     <div class="lbl">Network</div><div class="val">%s</div>
-    <div class="lbl">Password</div><div class="key">%s</div>
+    <div class="lbl">Password (type without spaces)</div><div class="key">%s</div>
     <div class="lbl">Router settings</div><div class="val">http://fritz.box</div>
   </div></div></div>""" % (wifi_qr(m["ssid"], m["key"], m["beacon"]), html.escape(m["ssid"]),
                            html.escape(spaced(m["key"])))

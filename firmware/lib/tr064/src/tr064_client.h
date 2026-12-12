@@ -84,6 +84,10 @@ class Client {
   Result getLinkProperties(LinkProperties& out);
   // Standard 32-bit counters: they wrap, so compute rates with RateMeter.
   Result getTotalBytes(uint32_t& received, uint32_t& sent);
+  // AVM extension: the router's own current rate in bytes per second (newest of
+  // its 5 s samples). Smoother than the totals, which a 5690 Pro only refreshes
+  // about every 5 s (2026-12-12: polling them every 2 s mostly read zero deltas).
+  Result getOnlineRate(uint32_t& rxBytesPerSec, uint32_t& txBytesPerSec);
   Result getHostCount(int& out);
   Result getHost(int index, HostEntry& out);
   // n is the WLANConfiguration instance (1, 2, 3...). Which one is the guest
