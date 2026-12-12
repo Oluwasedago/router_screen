@@ -1,9 +1,10 @@
 // router_screen app: all pages in LVGL, live data from the router over Wi-Fi
 // and TR-064 (roadmap step 4). Display path as verified in bring-up: ST7796
 // over SPI mode 0, landscape rotation 1, touch mapping 5.
-// Not measured yet: internet ping and DNS timing (shown as "not measured").
+// Internet ping and DNS timing come from net.cpp's checks task (every 10 s).
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include <Preferences.h>
 #include <Wire.h>
 #include <esp_heap_caps.h>
 #include <lvgl.h>
@@ -76,7 +77,16 @@ std::string uptimeText(uint32_t s) {
 
 bool wanUp() { return g_n.haveWan && g_n.wan.connected(); }
 
-int lineMbps(uint32_t bps, int fallback) { return bps ? static_cast<int>(bps / 1000000UL) : fallback; }
+int lineMbps(uint32_t bps, int fallback) { return bps ? static_cast<int>((bps + 500000UL) / 1000000UL) : fallback; }
+
+bool sameMac(const std::string& a, const std::string& b) { return a.size() == b.size() && strcasecmp(a.c_str(), b.c_str()) == 0; }
+
+// FRITZ!OS signal strength 0..100 -> 1..3 bars (0 = not on the main Wi-Fi or unknown)
+uint8_t barsFor(const std::string& mac) {
+  for (const auto& s : g_n.stations)
+    if (sameMac(s.macAddress, mac)) return s.signal >= 60 ? 3 : s.signal >= 35 ? 2 : s.signal > 0 ? 1 : 0;
+  return 0;
+}
 
 ui::Device toDevice(const tr064::HostEntry& h) {
   ui::Device d;
@@ -85,7 +95,7 @@ ui::Device toDevice(const tr064::HostEntry& h) {
   d.conn = wifi ? "Wi-Fi" : (h.interfaceType == "Ethernet" ? "LAN" : h.interfaceType);
   if (!h.ipAddress.empty()) d.conn += " - " + h.ipAddress;
   d.icon = wifi ? ui::DevIcon::Tablet : ui::DevIcon::Monitor;
-  d.signal = 0;  // TR-064 host list gives no signal strength
+  d.signal = wifi && h.active ? barsFor(h.macAddress) : 0;
   d.away = !h.active;
   return d;
 }
@@ -117,6 +127,8 @@ void fillAbout() {
       {"Router address", ROUTER_HOST},
       {"Wi-Fi", wifi},
       {"Gauge scale", scale},
+      {"Ping", !g_n.checksRun ? std::string("not run yet") : g_n.internetOk ? std::to_string(g_n.pingMs) + " ms (1.1.1.1)" : std::string("no answer")},
+      {"DNS", !g_n.checksRun ? std::string("not run yet") : g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms (router)" : std::string("no answer")},
       {"Last answer", g_n.lastOkMs ? (ago < 5 ? std::string("just now") : std::to_string(ago) + " s ago") : "never"}};
 
   char rssi[24];
@@ -148,6 +160,7 @@ void applySnapshot(uint32_t now) {
     g_st.guestSsid = g_n.wlan[gi].ssid;
   }
   if (g_n.haveGuestPw) g_st.guestPw = g_n.guestPw;
+  g_st.guestCount = g_n.guestCount;
   int on = 0, total = 0;
   for (int i = 0; i < 3; ++i)
     if (g_n.haveWlan[i]) {
@@ -176,6 +189,7 @@ void applySnapshot(uint32_t now) {
 
   // Line rate for the gauge scale
   if (g_n.haveLink && g_n.link.downstreamMaxBitRate) {
+    g_st.lineKnown = true;
     g_st.lineDn = lineMbps(g_n.link.downstreamMaxBitRate, 100);
     g_st.lineUp = lineMbps(g_n.link.upstreamMaxBitRate, 40);
   }
@@ -193,8 +207,8 @@ void applySnapshot(uint32_t now) {
     model::Observation o;
     o.routerReachable = g_n.wifiUp && g_n.routerReachable;
     o.wanUp = up;
-    o.internetOk = up;  // no ping yet: trust the WAN state
-    o.latencyMs = -1;
+    o.internetOk = !g_n.checksRun || g_n.internetOk;  // not measured yet: trust the WAN state
+    o.latencyMs = g_n.checksRun && g_n.internetOk ? g_n.pingMs : -1;
     o.radiosOn = !g_n.haveWlan[0] || on > 0;
     o.routerUptimeReset = g_n.uptimeReset;
     h.mood = g_mood.update(o, now);
@@ -204,21 +218,31 @@ void applySnapshot(uint32_t now) {
     g_moodSince = now;
   }
   const uint32_t since = (now - g_moodSince) / 1000;
+  const bool o_radiosOff = g_n.haveWlan[0] && on == 0;
   const uint32_t okAgo = g_n.lastOkMs ? (now - g_n.lastOkMs) / 1000 : 0;
   switch (h.mood) {
     case Mood::Happy: {
       std::string t = g_n.haveLink && !g_n.link.accessType.empty() ? g_n.link.accessType : "Internet";
-      h.moodSub = t + " online - router up " + uptimeText(g_n.info.uptimeSeconds);
+      h.moodSub = t + " online" + (g_n.checksRun && g_n.internetOk ? " - ping " + std::to_string(g_n.pingMs) + " ms" : std::string()) +
+                  " - router up " + uptimeText(g_n.info.uptimeSeconds);
       h.saverStatus = "Connected";
       break;
     }
     case Mood::Meh:
-      h.moodSub = "Some Wi-Fi radios are off";
-      h.saverStatus = "Wi-Fi radio off";
+      if (o_radiosOff) {
+        h.moodSub = "Some Wi-Fi radios are off";
+        h.saverStatus = "Wi-Fi radio off";
+      } else {
+        h.moodSub = "Internet is slow - ping " + std::to_string(g_n.pingMs) + " ms";
+        h.saverStatus = "Slow - " + std::to_string(g_n.pingMs) + " ms";
+      }
       break;
     case Mood::Worried:
-      h.moodSub = "Router is fine, the line is not (" +
-                  (g_n.haveWan ? g_n.wan.connectionStatus : std::string("no WAN status")) + ") - " + mmss(since);
+      if (up)  // line up but pings fail
+        h.moodSub = "Line is up, but the internet does not answer - " + mmss(since);
+      else
+        h.moodSub = "Router is fine, the line is not (" +
+                    (g_n.haveWan ? g_n.wan.connectionStatus : std::string("no WAN status")) + ") - " + mmss(since);
       h.saverStatus = "No internet - " + mmss(since);
       break;
     case Mood::Down:
@@ -236,7 +260,7 @@ void applySnapshot(uint32_t now) {
       break;
     }
   }
-  h.latencyMs = -1;
+  h.latencyMs = g_n.checksRun && g_n.internetOk ? g_n.pingMs : -1;
 
   // Diagnose
   model::DiagnoseInput di;
@@ -244,8 +268,11 @@ void applySnapshot(uint32_t now) {
   di.routerReachable = g_n.routerReachable;
   di.rebooting = g_n.rebooting;
   di.wanUp = up;
-  di.internetOk = up;
-  di.dnsOk = up;
+  const bool measured = g_n.checksRun;
+  di.internetOk = measured ? g_n.internetOk : up;
+  di.internetMs = measured && g_n.internetOk ? g_n.pingMs : -1;
+  di.dnsOk = measured ? g_n.dnsOk : up;
+  di.dnsMs = measured && g_n.dnsOk ? g_n.dnsMs : -1;
   const model::DiagnoseResult dr = model::diagnose(di);
   for (int i = 0; i < 5; ++i) g_st.check[i] = dr.node[i];
   g_st.checkText[0] = g_n.wifiUp ? "Wi-Fi OK" : "no Wi-Fi";
@@ -261,8 +288,13 @@ void applySnapshot(uint32_t now) {
     g_st.checkText[4] = "no route";
   } else {
     g_st.checkText[2] = std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp);
-    g_st.check[3] = g_st.check[4] = Check::Unknown;  // ping and DNS timing not built yet
-    g_st.checkText[3] = g_st.checkText[4] = "not measured";
+    if (!measured) {
+      g_st.check[3] = g_st.check[4] = Check::Unknown;
+      g_st.checkText[3] = g_st.checkText[4] = "checking...";
+    } else {
+      g_st.checkText[3] = g_n.internetOk ? std::to_string(g_n.pingMs) + " ms" : "no answer";
+      g_st.checkText[4] = g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms" : "no answer";
+    }
   }
   switch (dr.verdict) {
     case model::Verdict::ScreenOffline:
@@ -277,11 +309,25 @@ void applySnapshot(uint32_t now) {
       g_st.verdict = "The router is fine but has no internet connection. If a line is connected, try Reconnect; "
                      "if it stays down, call your provider.";
       break;
+    case model::Verdict::Slow:
+      g_st.verdict = "Everything works, but the internet answers slowly. Heavy use in the house, or a busy line.";
+      break;
+    case model::Verdict::DnsDown:
+      g_st.verdict = "The internet answers, but name lookups (DNS) fail, so websites will not open. "
+                     "Try Reconnect; if it stays, restart the router.";
+      break;
     default:
-      g_st.verdict = "Router and line are up. Internet ping and DNS checks are not built yet.";
+      g_st.verdict = measured && !g_n.internetOk && up
+                         ? "The line is up, but the internet does not answer. Try Reconnect."
+                         : "Everything is working: screen, router, line, internet and DNS.";
       break;
   }
-  g_st.checkedAt = "live - polled every 2 s";
+  if (measured) {
+    const uint32_t ago = (now - g_n.checksAtMs) / 1000;
+    g_st.checkedAt = ago < 3 ? std::string("checked just now") : "checked " + std::to_string(ago) + " s ago";
+  } else {
+    g_st.checkedAt = "first check running...";
+  }
   g_st.lastReboot = g_n.everReached ? "Router up " + uptimeText(g_n.info.uptimeSeconds) : "Router not reached yet";
 
   fillAbout();
@@ -292,12 +338,19 @@ void applySnapshot(uint32_t now) {
     if (!g_n.toast.empty()) ui::toast(g_n.toast.c_str());
   }
 
-  // Rebuild the page only when something structural changed
+  // Rebuild the page only when something visible changed
+  std::string devSig;
+  for (const auto& d : g_st.devices) devSig += d.name + d.conn + static_cast<char>('0' + d.signal) + (d.away ? "a" : "p");
   std::string sig = g_st.ssid + "|" + g_st.guestSsid + "|" + g_st.guestPw + "|" + std::to_string(g_st.guestOn) +
-                    std::to_string(g_st.guestKnown) + "|" + std::to_string(g_n.hostsVersion) + "|" +
+                    std::to_string(g_st.guestKnown) + "|" + devSig + "|" +
+                    std::to_string(g_st.guestCount) + "|" +
                     std::to_string(static_cast<int>(h.mood)) + "|" + g_st.verdict + "|" + g_st.devicesNote +
                     std::to_string(g_st.routerStale);
-  for (int i = 0; i < 5; ++i) sig += "|" + std::to_string(static_cast<int>(g_st.check[i])) + g_st.checkText[i];
+  // Ping/DNS times change every check: only redraw for them while Diagnose is open.
+  const bool diag = ui::showingDiagnose();
+  for (int i = 0; i < 5; ++i)
+    sig += "|" + std::to_string(static_cast<int>(g_st.check[i])) + (i < 3 || diag ? g_st.checkText[i] : "");
+  if (diag) sig += g_st.checkedAt.substr(0, 10);
   if (sig != g_structSig) {
     g_structSig = sig;
     ui::rebuild();
@@ -327,7 +380,7 @@ void logStatus(uint32_t now) {
   if (now - last < 5000) return;
   last = now;
   Serial.printf("wifi=%d ip=%s rssi=%d time=%d | router=%d last=%s auth_failed=%d model='%s' fw='%s' up=%lus | "
-                "wan=%s link=%s %lu/%lu | rate=%d %.2f/%.2f | hosts=%u wlan=%d%d%d%d guest_pw=%d | mood=%s polls=%lu\n",
+                "wan=%s link=%s %lu/%lu | rate=%d %.2f/%.2f | hosts=%u wlan=%d%d%d%d guest_pw=%d guests=%d sta=%u | ping=%d dns=%d | mood=%s polls=%lu\n",
                 g_n.wifiUp, g_n.ip.c_str(), g_n.rssi, g_n.timeValid, g_n.routerReachable,
                 tr064::resultName(g_n.lastResult), g_n.authFailed, g_n.info.modelName.c_str(),
                 g_n.info.softwareVersion.c_str(), static_cast<unsigned long>(g_n.info.uptimeSeconds),
@@ -336,9 +389,13 @@ void logStatus(uint32_t now) {
                 static_cast<unsigned long>(g_n.link.downstreamMaxBitRate),
                 static_cast<unsigned long>(g_n.link.upstreamMaxBitRate), g_n.rateValid, g_n.downMbps, g_n.upMbps,
                 static_cast<unsigned>(g_n.hosts.size()), g_n.haveWlan[0], g_n.haveWlan[1], g_n.haveWlan[2],
-                g_n.haveWlan[3], g_n.haveGuestPw, model::moodName(g_st.home.mood),
+                g_n.haveWlan[3], g_n.haveGuestPw, g_n.guestCount, static_cast<unsigned>(g_n.stations.size()),
+                g_n.checksRun && g_n.internetOk ? g_n.pingMs : -1, g_n.checksRun && g_n.dnsOk ? g_n.dnsMs : -1,
+                model::moodName(g_st.home.mood),
                 static_cast<unsigned long>(g_n.polls));
 }
+
+void saveSettingsIfDue(uint32_t now);
 
 void tick() {
   static uint32_t lastSnap = 0, lastStep = 0;
@@ -349,6 +406,7 @@ void tick() {
     updateClock();
     applySnapshot(now);
     logStatus(now);
+    saveSettingsIfDue(now);
   }
   if (now - lastStep < 50) return;
   lastStep = now;
@@ -360,6 +418,50 @@ void tick() {
   h.downBase = g_st.speedAuto ? max(static_cast<double>(g_st.lineDn), g_peakDn) : g_st.planDn;
   h.upBase = g_st.speedAuto ? max(static_cast<double>(g_st.lineUp), g_peakUp) : g_st.planUp;
   ui::refresh();
+}
+
+// ---- Settings survive a restart (NVS). Saved 3 s after the last change, so a
+// brightness drag writes the flash once, not on every step.
+Preferences g_prefs;
+uint32_t g_saveAt = 0;
+
+void loadSettings() {
+  if (!g_prefs.begin("screen", true)) return;
+  ui::State& s = g_st;
+  s.brightness = g_prefs.getInt("bright", s.brightness);
+  s.smileys = g_prefs.getBool("smileys", s.smileys);
+  s.dark = g_prefs.getBool("dark", s.dark);
+  s.clockSaver = g_prefs.getBool("clocksav", s.clockSaver);
+  s.autoDim = g_prefs.getBool("autodim", s.autoDim);
+  s.nightOn = g_prefs.getBool("night", s.nightOn);
+  s.wakeKnock = g_prefs.getBool("knock", s.wakeKnock);
+  s.wakeAlert = g_prefs.getBool("alert", s.wakeAlert);
+  s.chime = g_prefs.getBool("chime", s.chime);
+  s.speedAuto = g_prefs.getBool("spdauto", s.speedAuto);
+  s.planDn = g_prefs.getInt("plandn", s.planDn);
+  s.planUp = g_prefs.getInt("planup", s.planUp);
+  g_prefs.end();
+}
+
+void saveSettingsIfDue(uint32_t now) {
+  if (!g_saveAt || static_cast<int32_t>(now - g_saveAt) < 0) return;
+  g_saveAt = 0;
+  if (!g_prefs.begin("screen", false)) return;
+  const ui::State& s = g_st;
+  g_prefs.putInt("bright", s.brightness);
+  g_prefs.putBool("smileys", s.smileys);
+  g_prefs.putBool("dark", s.dark);
+  g_prefs.putBool("clocksav", s.clockSaver);
+  g_prefs.putBool("autodim", s.autoDim);
+  g_prefs.putBool("night", s.nightOn);
+  g_prefs.putBool("knock", s.wakeKnock);
+  g_prefs.putBool("alert", s.wakeAlert);
+  g_prefs.putBool("chime", s.chime);
+  g_prefs.putBool("spdauto", s.speedAuto);
+  g_prefs.putInt("plandn", s.planDn);
+  g_prefs.putInt("planup", s.planUp);
+  g_prefs.end();
+  Serial.println("settings saved");
 }
 
 std::string newGuestPassword() {
@@ -394,6 +496,8 @@ void setup() {
   lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(in, readTouch);
 
+  loadSettings();
+  hw::backlightSet(static_cast<uint8_t>(g_st.brightness));
   net::begin();
   g_n = net::snapshot();
   updateClock();
@@ -419,9 +523,13 @@ void setup() {
   };
   cb.rerunChecks = [] {
     net::request(net::Action::Refresh);
+    net::checkNow();
     ui::toast("Checking again...");
   };
-  cb.settingsChanged = [] { fillAbout(); };
+  cb.settingsChanged = [] {
+    fillAbout();
+    g_saveAt = millis() + 3000;
+  };
   g_st.rebootPin = REBOOT_PIN;
   ui::begin(&g_st, cb);
   Serial.printf("router_screen app: display %s, touch %s, buffers %s\n", disp ? "ok" : "FAILED",

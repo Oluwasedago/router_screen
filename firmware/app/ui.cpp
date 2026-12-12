@@ -154,8 +154,9 @@ struct Gauge {
   lv_obj_t* arc = nullptr;
   lv_obj_t* value = nullptr;
   lv_obj_t* marks[5] = {};
-  lv_obj_t* capScale = nullptr;
-  int top = -1;
+  lv_obj_t* capScale = nullptr;  // contracted line rate ("line 140 Mbit/s")
+  lv_obj_t* lineDot = nullptr;   // marker on the arc at the line rate
+  int top = -1, line = -2;
 };
 
 struct {
@@ -387,9 +388,16 @@ Gauge makeGauge(lv_obj_t* parent, int x, bool down) {
 
   g.value = label(c, &lv_font_montserrat_36, P.ink, "0");
   lv_obj_align(g.value, LV_ALIGN_TOP_MID, 0, kCy - 24);
-  lv_obj_t* unit = label(c, &lv_font_montserrat_12, P.mut, "Mbit/s");
+  lv_obj_t* unit = label(c, &lv_font_montserrat_12, P.mut, "Mbit/s in use");
   lv_obj_align(unit, LV_ALIGN_TOP_MID, 0, kCy + 16);
   for (auto& m : g.marks) m = label(c, &lv_font_montserrat_10, P.mut, "");
+  // Contracted line rate: a ring marker on the arc (placed in setGauge).
+  g.lineDot = plain(c);
+  lv_obj_set_size(g.lineDot, kArcW + 6, kArcW + 6);
+  lv_obj_set_style_radius(g.lineDot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_color(g.lineDot, P.ink, 0);
+  lv_obj_set_style_border_width(g.lineDot, 3, 0);
+  lv_obj_add_flag(g.lineDot, LV_OBJ_FLAG_HIDDEN);
 
   lv_obj_t* cap = plain(c);
   lv_obj_set_size(cap, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -419,13 +427,29 @@ void fmtRate(char* out, size_t n, double v, bool off) {
   else snprintf(out, n, "%d", static_cast<int>(lround(v)));
 }
 
-void setGauge(Gauge& g, double mbps, double base, bool off) {
+// The needle is live usage; the caption and the ring marker show the
+// contracted line rate the router reports (user request: both on Home).
+void setGauge(Gauge& g, double mbps, double base, int lineMbps, bool off) {
   if (!g.arc) return;
   const model::Scale& s = model::scaleFor(base);
-  if (s.top != g.top) {
+  const bool scaleChanged = s.top != g.top;
+  if (scaleChanged) {
     g.top = s.top;
     placeMarks(g, s);
-    lv_label_set_text_fmt(g.capScale, "%s %d", S.st->speedAuto ? "auto" : "plan", s.top);
+  }
+  if (scaleChanged || lineMbps != g.line) {
+    g.line = lineMbps;
+    if (lineMbps > 0) {
+      lv_label_set_text_fmt(g.capScale, "line %d Mbit/s", lineMbps);
+      const double a = (135 + 270.0 * model::gaugeFraction(lineMbps, s)) * M_PI / 180.0;
+      const int sz = kArcW + 6;
+      lv_obj_set_pos(g.lineDot, static_cast<int>(lround(kCx + kR * cos(a))) - sz / 2,
+                     static_cast<int>(lround(kCy + kR * sin(a))) - sz / 2);
+      lv_obj_remove_flag(g.lineDot, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_label_set_text(g.capScale, "line -");
+      lv_obj_add_flag(g.lineDot, LV_OBJ_FLAG_HIDDEN);
+    }
   }
   const double f = off ? 0 : model::gaugeFraction(mbps, s);
   lv_arc_set_value(g.arc, static_cast<int32_t>(lround(f * 1000)));
@@ -1266,6 +1290,8 @@ void begin(State* state, const Callbacks& cb) {
 
 void rebuild() { S.needRebuild = true; }
 
+bool showingDiagnose() { return S.power == Power::Active && S.page == Page::Diagnose; }
+
 void refresh() {
   State& st = *S.st;
   const HomeData& d = st.home;
@@ -1279,8 +1305,8 @@ void refresh() {
   }
   if (S.page != Page::Home || !S.strip) return;
   const bool off = routerOff();
-  setGauge(S.dn, d.downMbps, d.downBase, off);
-  setGauge(S.up, d.upMbps, d.upBase, off);
+  setGauge(S.dn, d.downMbps, d.downBase, st.lineKnown ? st.lineDn : 0, off);
+  setGauge(S.up, d.upMbps, d.upBase, st.lineKnown ? st.lineUp : 0, off);
   if (!S.haveMood || S.shownMood != d.mood) {
     S.haveMood = true;
     S.shownMood = d.mood;

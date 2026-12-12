@@ -5,7 +5,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
+#include <WiFiUdp.h>
+#include <lwip/ip_addr.h>
+#include <ping/ping_sock.h>
 #include <time.h>
+
+#include <algorithm>
 
 #include "model.h"
 #include "config.h"
@@ -17,6 +22,7 @@ namespace {
 // Time zone: Germany (the FRITZ!Box setup is German). Assumption; change if needed.
 constexpr const char* kTz = "CET-1CEST,M3.5.0,M10.5.0/3";
 constexpr uint32_t kPollMs = 2000;
+constexpr uint32_t kChecksEveryMs = 10000;
 constexpr uint32_t kLinkEveryMs = 30000, kHostsEveryMs = 30000, kWlanEveryMs = 15000, kGuestPwEveryMs = 60000;
 
 struct Req {
@@ -64,6 +70,121 @@ void markResult(tr064::Result r) {
       s.routerReachable = false;
     }
   });
+}
+
+// ---- Internet checks: ping and DNS ----
+// Ping: 3 echoes to 1.1.1.1, then 8.8.8.8 if none came back; median time.
+// DNS: one A query sent straight to the DNS server the router handed out, for
+// a rotating list of names. lwip's own resolver caches answers, which would
+// hide a broken DNS; a raw query does not.
+TaskHandle_t g_checksTask = nullptr;
+
+struct PingRun {
+  SemaphoreHandle_t done;
+  uint32_t times[8];
+  int n;
+};
+
+int pingMedianMs(const char* target) {
+  PingRun run{xSemaphoreCreateBinary(), {}, 0};
+  esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+  ipaddr_aton(target, &cfg.target_addr);
+  cfg.count = 3;
+  cfg.interval_ms = 250;
+  cfg.timeout_ms = 1500;
+  cfg.task_stack_size = 3072;
+  esp_ping_callbacks_t cbs = {};
+  cbs.cb_args = &run;
+  cbs.on_ping_success = [](esp_ping_handle_t h, void* a) {
+    auto* r = static_cast<PingRun*>(a);
+    uint32_t ms = 0;
+    esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &ms, sizeof ms);
+    if (r->n < 8) r->times[r->n++] = ms;
+  };
+  cbs.on_ping_end = [](esp_ping_handle_t, void* a) { xSemaphoreGive(static_cast<PingRun*>(a)->done); };
+  esp_ping_handle_t h = nullptr;
+  int result = -1;
+  if (esp_ping_new_session(&cfg, &cbs, &h) == ESP_OK) {
+    esp_ping_start(h);
+    xSemaphoreTake(run.done, pdMS_TO_TICKS(8000));
+    esp_ping_stop(h);
+    esp_ping_delete_session(h);
+    if (run.n) {
+      std::sort(run.times, run.times + run.n);
+      result = static_cast<int>(run.times[run.n / 2]);
+    }
+  }
+  vSemaphoreDelete(run.done);
+  return result;
+}
+
+// Returns the answer time in ms, or -1 if no usable answer within 2 s.
+int dnsQueryMs(IPAddress server, const char* name) {
+  uint8_t q[300];
+  const uint16_t id = static_cast<uint16_t>(esp_random());
+  size_t n = 0;
+  const uint8_t head[12] = {static_cast<uint8_t>(id >> 8), static_cast<uint8_t>(id), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0};
+  memcpy(q, head, 12);
+  n = 12;
+  for (const char* p = name; *p;) {  // QNAME as length-prefixed labels
+    const char* dot = strchr(p, '.');
+    const size_t len = dot ? static_cast<size_t>(dot - p) : strlen(p);
+    if (len == 0 || len > 63 || n + len + 6 > sizeof q) return -1;
+    q[n++] = static_cast<uint8_t>(len);
+    memcpy(q + n, p, len);
+    n += len;
+    p += len + (dot ? 1 : 0);
+  }
+  const uint8_t tail[5] = {0, 0, 1, 0, 1};  // root, QTYPE A, QCLASS IN
+  memcpy(q + n, tail, 5);
+  n += 5;
+
+  WiFiUDP udp;
+  if (!udp.begin(0)) return -1;
+  const uint32_t t0 = millis();
+  int ms = -1;
+  if (udp.beginPacket(server, 53) && udp.write(q, n) == n && udp.endPacket()) {
+    while (millis() - t0 < 2000) {
+      if (udp.parsePacket() >= 12) {
+        uint8_t r[12];
+        udp.read(r, 12);
+        const bool mine = r[0] == (id >> 8) && r[1] == (id & 0xFF) && (r[2] & 0x80);
+        const int rcode = r[3] & 0x0F, answers = (r[6] << 8) | r[7];
+        if (mine) {
+          if (rcode == 0 && answers > 0) ms = static_cast<int>(millis() - t0);
+          break;
+        }
+      }
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+  }
+  udp.stop();
+  return ms;
+}
+
+void checksTask(void*) {
+  static const char* const kNames[] = {"www.google.com", "www.wikipedia.org", "www.cloudflare.com",
+                                       "www.apple.com",  "www.microsoft.com", "www.amazon.de"};
+  unsigned next = 0;
+  for (;;) {
+    if (WiFi.isConnected()) {
+      int ping = pingMedianMs("1.1.1.1");
+      if (ping < 0) ping = pingMedianMs("8.8.8.8");
+      IPAddress dns = WiFi.dnsIP(0);
+      if (dns == IPAddress(0, 0, 0, 0)) dns = WiFi.gatewayIP();
+      int dnsMs = dnsQueryMs(dns, kNames[next++ % 6]);
+      if (dnsMs < 0) dnsMs = dnsQueryMs(dns, kNames[next++ % 6]);  // one retry with another name
+      edit([&](Snapshot& s) {
+        s.checksRun = true;
+        s.internetOk = ping >= 0;
+        s.pingMs = ping;
+        s.dnsOk = dnsMs >= 0;
+        s.dnsMs = dnsMs;
+        s.checksAtMs = millis();
+      });
+    }
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kChecksEveryMs));  // checkNow() wakes it early
+  }
 }
 
 void runAction(const Req& q) {
@@ -230,6 +351,29 @@ void pollTask(void*) {
             if (wr == tr064::Result::Ok) s.wlan[n - 1] = w;
           });
         }
+        // Who is on which Wi-Fi: signal per device (main networks), guest count
+        std::vector<tr064::WlanStation> st;
+        bool stOk = true;
+        for (int n = 1; n <= 3; ++n) {
+          int cnt = 0;
+          if (c.getWlanStationCount(n, cnt) != tr064::Result::Ok) {
+            stOk = false;
+            continue;
+          }
+          for (int i = 0; i < cnt && i < 32; ++i) {
+            tr064::WlanStation ws;
+            if (c.getWlanStation(n, i, ws) == tr064::Result::Ok) st.push_back(ws);
+          }
+        }
+        int guests = -1;
+        const bool gOk = c.getWlanStationCount(tr064::Client::kGuestWlan, guests) == tr064::Result::Ok;
+        edit([&](Snapshot& s) {
+          if (stOk) {
+            s.stations = std::move(st);
+            ++s.stationsVersion;
+          }
+          s.guestCount = gOk ? guests : -1;
+        });
       }
       if (!lastGuestPw || now - lastGuestPw >= kGuestPwEveryMs) {
         lastGuestPw = now;
@@ -305,6 +449,11 @@ void begin() {
   // The router as time server first (works once it has internet time), then public pools.
   configTzTime(kTz, ROUTER_HOST, "pool.ntp.org", "time.cloudflare.com");
   xTaskCreatePinnedToCore(pollTask, "tr064", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(checksTask, "checks", 6144, nullptr, 1, &g_checksTask, 0);
+}
+
+void checkNow() {
+  if (g_checksTask) xTaskNotifyGive(g_checksTask);
 }
 
 Snapshot snapshot() {

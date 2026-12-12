@@ -1,20 +1,20 @@
 """Print-ready Wi-Fi stickers, read live from the router over TR-064.
 
-Makes one A4 page with:
-  - a router sticker (main Wi-Fi name, key and join QR, plus the settings address),
-  - a visitor card (guest Wi-Fi name, key and a big join QR),
-two of each, with cut lines. Print at 100 % ("actual size"), not "fit to page".
+Makes one A4 page for the MAIN Wi-Fi (the guest password changes too often to
+print): four small stickers for the router (name, key, join QR, settings address)
+and one big card with a large join QR to put up elsewhere, with cut lines.
+Writes an HTML page and a PDF of it (via Edge or Chrome, if installed).
+Print the PDF at 100 % ("actual size"), not "fit to page".
 
-The keys are read from the router at run time, so the page always matches what
-the router uses now. Run it again after changing a Wi-Fi password (for example
-after "new guest password" on the screen).
+The key is read from the router at run time, so the page always matches what
+the router uses now. Run it again after changing the Wi-Fi password.
 
 The output holds real Wi-Fi keys: it is written outside the repo by default.
 Never commit it.
 
   pip install segno
   python tools/make_stickers.py                       # uses firmware/include/secrets.h
-  python tools/make_stickers.py --out C:/somewhere/stickers.html
+  python tools/make_stickers.py --out C:/somewhere/stickers.html   (PDF lands next to it)
 
 Router login: ROUTER_HOST / ROUTER_USER / ROUTER_PASS from the environment,
 else from firmware/include/secrets.h. The screen user can read the keys.
@@ -23,6 +23,8 @@ import argparse
 import html
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -107,16 +109,16 @@ body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #1d1424; ba
 .key { font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 10.5pt; font-weight: 700; overflow-wrap: anywhere; }
 .scan { font-size: 6.5pt; color: #6b6070; margin-top: 1.5mm; }
 .head { font-size: 11pt; font-weight: 700; }
-.card { width: 148mm; height: 98mm; border-radius: 4mm; border: 0.6mm solid #1d1424; padding: 7mm;
-  display: flex; gap: 7mm; align-items: center; }
-.card .qr { width: 62mm; flex: none; text-align: center; }
-.card .qr svg { width: 62mm; height: 62mm; }
+.card { width: 186mm; height: 125mm; border-radius: 5mm; border: 0.8mm solid #1d1424; padding: 9mm;
+  display: flex; gap: 9mm; align-items: center; }
+.card .qr { width: 84mm; flex: none; text-align: center; }
+.card .qr svg { width: 84mm; height: 84mm; }
 .card .txt { flex: 1; min-width: 0; }
-.card .head { font-size: 20pt; }
-.card .sub { font-size: 10pt; color: #6b6070; margin: 1mm 0 4mm; }
-.card .lbl { font-size: 8pt; margin-top: 3mm; }
-.card .val { font-size: 14pt; }
-.card .key { font-size: 15pt; }
+.card .head { font-size: 28pt; line-height: 1.1; }
+.card .sub { font-size: 11pt; color: #6b6070; margin: 2mm 0 5mm; }
+.card .lbl { font-size: 9pt; margin-top: 4mm; }
+.card .val { font-size: 17pt; }
+.card .key { font-size: 19pt; }
 .card .scan { font-size: 9pt; margin-top: 2.5mm; }
 .card .foot { font-size: 8pt; color: #6b6070; margin-top: 5mm; }
 @media print { .note { display: none; } }
@@ -135,11 +137,11 @@ def router_sticker(m):
                            html.escape(spaced(m["key"])))
 
 
-def guest_card(g):
+def big_card(g):
     return """<div class="cut"><div class="card">
   <div class="qr">%s<div class="scan">Point your phone camera here to join</div></div>
   <div class="txt">
-    <div class="head">Welcome! Guest Wi-Fi</div>
+    <div class="head">Wi-Fi</div>
     <div class="sub">Scan the code, or pick the network and type the password.</div>
     <div class="lbl">Network</div><div class="val">%s</div>
     <div class="lbl">Password</div><div class="key">%s</div>
@@ -148,32 +150,58 @@ def guest_card(g):
                            html.escape(spaced(g["key"])))
 
 
+def find_browser():
+    for name in ("msedge", "chrome", "google-chrome", "chromium"):
+        if shutil.which(name):
+            return shutil.which(name)
+    for path in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Google\Chrome\Application\chrome.exe"):
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def to_pdf(html_path, pdf_path):
+    browser = find_browser()
+    if not browser:
+        return False
+    url = "file:///" + os.path.abspath(html_path).replace("\\", "/")
+    subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+                    "--print-to-pdf=" + os.path.abspath(pdf_path), url],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    return os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 1000
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(os.path.expanduser("~"), "Documents", "wifi-stickers.html"))
-    ap.add_argument("--guest-wlan", type=int, default=4, help="WLANConfiguration number of the guest network")
     a = ap.parse_args()
     if os.path.abspath(a.out).startswith(ROOT + os.sep):
         sys.exit("Refusing to write Wi-Fi keys inside the repo: choose --out outside %s" % ROOT)
 
     s = secrets()
     r = Router(s["ROUTER_HOST"], s["ROUTER_USER"], s["ROUTER_PASS"])
-    main_net, guest = r.wlan(1), r.wlan(a.guest_wlan)
-    if not main_net["key"] or not guest["key"]:
+    main_net = r.wlan(1)
+    if not main_net["key"]:
         sys.exit("The router did not return a Wi-Fi key (does this user have the right to read Wi-Fi settings?)")
 
+    small = router_sticker(main_net)
     page = ["<!doctype html><html><head><meta charset='utf-8'><title>Wi-Fi stickers</title><style>%s</style></head><body>" % CSS,
-            "<p class='note'>Print at 100 %% (actual size). Cut along the dashed lines. "
-            "Made from the router's current settings%s.</p>" % ("" if guest["enabled"] else
-                                                                 " &ndash; note: the guest network is OFF right now"),
-            "<div class='row'>%s%s</div>" % (router_sticker(main_net), router_sticker(main_net)),
-            "<div class='row'>%s</div>" % guest_card(guest),
-            "<div class='row'>%s</div>" % guest_card(guest),
+            "<p class='note'>Print at 100 % (actual size). Cut along the dashed lines. "
+            "Made from the router's current settings.</p>",
+            "<div class='row'>%s%s</div>" % (small, small),
+            "<div class='row'>%s</div>" % big_card(main_net),
+            "<div class='row'>%s%s</div>" % (small, small),
             "</body></html>"]
     with open(a.out, "w", encoding="utf-8") as f:
         f.write("\n".join(page))
-    print("Wrote %s (main network: %d characters in key, guest network %s)" %
-          (a.out, len(main_net["key"]), "on" if guest["enabled"] else "OFF"))
+    pdf = os.path.splitext(a.out)[0] + ".pdf"
+    if os.path.exists(pdf):
+        os.remove(pdf)
+    made = to_pdf(a.out, pdf)
+    print("Wrote %s%s (key: %d characters)" % (a.out, (" and " + pdf) if made else " (no Edge/Chrome found for the PDF)",
+                                              len(main_net["key"])))
 
 
 if __name__ == "__main__":

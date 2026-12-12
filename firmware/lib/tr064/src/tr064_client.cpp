@@ -278,6 +278,25 @@ Result Client::getOnlineRate(uint32_t& rx, uint32_t& tx) {
   return r;
 }
 
+Result Client::getWlanStationCount(int n, int& o) {
+  Args a;
+  const Result r = call(wlanService(n), "GetTotalAssociations", {}, a);
+  if (r == Result::Ok) o = static_cast<int>(getU32(a, "NewTotalAssociations"));
+  return r;
+}
+
+Result Client::getWlanStation(int n, int index, WlanStation& o) {
+  Args a;
+  const Result r =
+      call(wlanService(n), "GetGenericAssociatedDeviceInfo", {{"NewAssociatedDeviceIndex", std::to_string(index)}}, a);
+  if (r != Result::Ok) return r;
+  o.macAddress = get(a, "NewAssociatedDeviceMACAddress");
+  o.ipAddress = get(a, "NewAssociatedDeviceIPAddress");
+  o.signal = static_cast<int>(getU32(a, "NewX_AVM-DE_SignalStrength"));
+  o.speedMbps = static_cast<int>(getU32(a, "NewX_AVM-DE_Speed"));
+  return r;
+}
+
 Result Client::getHostCount(int& o) {
   Args a;
   const Result r = call(kHosts, "GetHostNumberOfEntries", {}, a);

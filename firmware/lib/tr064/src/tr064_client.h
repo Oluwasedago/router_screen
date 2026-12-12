@@ -52,6 +52,13 @@ struct HostEntry {
   bool active = false;
 };
 
+// A station on one Wi-Fi network (WLANConfiguration GetGenericAssociatedDeviceInfo).
+struct WlanStation {
+  std::string macAddress, ipAddress;
+  int signal = 0;      // X_AVM-DE_SignalStrength, 0..100 (FRITZ!OS 8.03)
+  int speedMbps = 0;   // X_AVM-DE_Speed
+};
+
 struct WlanInfo {
   std::string ssid, status;
   bool enabled = false;
@@ -94,6 +101,9 @@ class Client {
   // network depends on the router model: see kGuestWlan.
   Result getWlanInfo(int n, WlanInfo& out);
   Result getWlanPassphrase(int n, std::string& out);
+  // Devices connected to Wi-Fi network n (count, then one by index).
+  Result getWlanStationCount(int n, int& out);
+  Result getWlanStation(int n, int index, WlanStation& out);
   Result setWlanPassphrase(int n, const std::string& passphrase);
   Result reconnect();  // ForceTermination on the remembered WAN connection service
   Result reboot();     // DeviceConfig Reboot (needs its own user right)

@@ -42,6 +42,18 @@ struct Snapshot {
   tr064::WlanInfo wlan[4];  // WLANConfiguration 1..4 (4 = guest on the 5690 Pro)
   bool haveGuestPw = false;
   std::string guestPw;
+  int guestCount = -1;  // devices on the guest Wi-Fi, -1 unknown
+  uint32_t stationsVersion = 0;
+  std::vector<tr064::WlanStation> stations;  // main Wi-Fi (networks 1-3): signal per MAC
+
+  // Internet checks (separate task, every 10 s; independent of TR-064)
+  bool checksRun = false;   // at least one round done
+  bool internetOk = false;  // ping answered
+  int pingMs = -1;          // median of 3, -1 none
+  bool dnsOk = false;       // the router's DNS answered with an address
+  int dnsMs = -1;
+  uint32_t checksAtMs = 0;
+
   bool rebooting = false;  // reboot sent, router not back yet
   uint32_t rebootSentMs = 0;
 
@@ -50,6 +62,9 @@ struct Snapshot {
 };
 
 enum class Action { Reconnect, Reboot, GuestToggle, GuestNewPassword, Refresh };
+
+// Run the internet checks now (Diagnose "check again").
+void checkNow();
 
 void begin();
 Snapshot snapshot();

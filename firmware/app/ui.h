@@ -61,6 +61,7 @@ struct State {
   bool speedAuto = true;
   int planDn = 100, planUp = 40;
   int lineDn = 100, lineUp = 40;  // router-reported line rate (Mbit/s)
+  bool lineKnown = false;         // lineDn/lineUp came from the router (else defaults)
 
   Rows aboutRouter, aboutScreen;
   std::string routerFoot = "From the router over TR-064";
@@ -92,6 +93,7 @@ void tick(uint32_t nowMs);
 bool touch(bool pressed, uint32_t nowMs);
 void toast(const char* text);
 Power power();
+bool showingDiagnose();  // the Diagnose page is on screen (live times may redraw it)
 int scaleTopDown();  // gauge ceilings currently shown (for About rows)
 int scaleTopUp();
 
