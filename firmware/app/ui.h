@@ -13,7 +13,7 @@ namespace ui {
 
 struct HomeData {
   double downMbps = 0, upMbps = 0;
-  double downBase = 100, upBase = 40;  // gauge scale base (auto: max(line rate, peak))
+  double downBase = 100, upBase = 40;  // speed scale base (auto: max(line rate, peak))
   model::Mood mood = model::Mood::Happy;
   std::string title;        // replaces the mood's own title when set ("Weak Wi-Fi here")
   std::string moodSub;      // line under the mood title (Home)
@@ -111,6 +111,9 @@ void toast(const char* text);
 // BOOT button short press: show the clock screen, or wake from it.
 void buttonPress();
 Power power();
+// Jump to a page by name (serial `page` command): home, devices, diagnose, log,
+// actions, guest, settings, speed, router, screen, saver. False if unknown.
+bool showPage(const char* name);
 bool showingDiagnose();
 bool showingLog();      // the outage log is on screen  // the Diagnose page is on screen (live times may redraw it)
 int scaleTopDown();  // gauge ceilings currently shown (for About rows)

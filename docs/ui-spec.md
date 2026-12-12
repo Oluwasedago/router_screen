@@ -1,6 +1,6 @@
 # UI spec
 
-Screen: 480×320 landscape. Left rail 60 px (5 pages), top bar 36 px, content padding 14 px. The simulator (`simulator/index.html`) holds the original design; where the board firmware has moved on, this file describes the firmware.
+Screen: 480×320 landscape. Left rail 60 px (5 pages), top bar 36 px, content padding 14 px. The browser prototype (`simulator/index.html`) holds the original design; this file describes the firmware. `tools/ui_render` renders the real pages on a PC.
 
 ## Pages
 | Page | Content |

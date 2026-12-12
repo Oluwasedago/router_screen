@@ -4,8 +4,9 @@ Unit tests for the TR-064 client (`firmware/lib/tr064`) and the model layer
 (`firmware/lib/model`), plus integration tests that run the client against the
 mock router. Needs any C++17 compiler. No other dependencies.
 
-> Status: builds cleanly with `-Wall -Wextra` (zig c++ 0.17 / clang) on Windows;
-> all unit tests and mock tests pass. Not yet built with GCC, MSVC or for the ESP32.
+> Status: builds cleanly with `-Wall -Wextra` with zig c++ (clang) on Windows and
+> g++ in CI; all unit tests and mock tests pass. Not built with MSVC. The same
+> libraries run on the board in `firmware/app`.
 
 ## Build
 

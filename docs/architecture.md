@@ -12,10 +12,11 @@ The screen asks the router directly over the local network. No cloud service and
 
 | File | Job |
 |---|---|
-| `main.cpp` | Display and touch setup, LVGL loop, maps the network snapshot to the UI state (mood, diagnose, devices, log), settings in NVS, BOOT button |
+| `main.cpp` | Display and touch setup, LVGL loop, maps the network snapshot to the UI state (mood, diagnose, devices, log), settings in NVS, BOOT button, serial commands (`demo`, `page`, `shot`) |
 | `net.cpp/.h` | Wi-Fi (strongest AP, weak-link re-pick, 20 s rejoin watchdog), the TR-064 poll task (core 0, every 2 s), the checks task (ping and DNS every 10 s), actions queue (reconnect, reboot, guest, block) |
 | `ui.cpp/.h` | LVGL pages: Home, Devices (+ device page), Diagnose (+ log), Actions (+ guest, PIN pad), Settings (+ speed, about), screensaver |
 | `eventlog.cpp/.h` | Debounced outage log, up to 60 events in NVS |
+| `demo.cpp/.h` | Anonymous demo scenes (serial `demo <scene>`, and the PC renderer in `tools/ui_render`) |
 | `config.h` | Includes `secrets.h`, or the example file so CI builds |
 | `lib/tr064` | Digest login and SOAP calls (portable C++, host-tested) |
 | `lib/model` | Rate meter, mood engine with hysteresis, diagnose chain (portable C++, host-tested) |
