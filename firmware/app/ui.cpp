@@ -52,7 +52,35 @@ lv_obj_t* plain(lv_obj_t* parent) {
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  // lv_obj is clickable by default: an inner layout box would swallow taps
+  // meant for its card (bug seen on Actions). onClick() turns it back on.
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
   return o;
+}
+
+// A small monitor drawn from boxes (LVGL's symbol font has no screen icon).
+// w = width in px; centred in its parent.
+lv_obj_t* screenIcon(lv_obj_t* parent, int w, lv_color_t col) {
+  const int h = w * 3 / 4, t = w >= 20 ? 2 : 1;
+  lv_obj_t* g = plain(parent);
+  lv_obj_set_size(g, w, h);
+  lv_obj_center(g);
+  lv_obj_t* f = plain(g);  // display frame
+  lv_obj_set_size(f, w, h * 3 / 4);
+  lv_obj_set_style_border_color(f, col, 0);
+  lv_obj_set_style_border_width(f, t, 0);
+  lv_obj_set_style_radius(f, t + 1, 0);
+  lv_obj_t* st = plain(g);  // neck
+  lv_obj_set_size(st, t + 1, h / 6);
+  lv_obj_set_style_bg_color(st, col, 0);
+  lv_obj_set_style_bg_opa(st, LV_OPA_COVER, 0);
+  lv_obj_align(st, LV_ALIGN_BOTTOM_MID, 0, -t);
+  lv_obj_t* b = plain(g);  // foot
+  lv_obj_set_size(b, w / 2, t);
+  lv_obj_set_style_bg_color(b, col, 0);
+  lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+  lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, 0);
+  return g;
 }
 
 lv_obj_t* box(lv_obj_t* parent, int x, int y, int w, int h) {
@@ -645,7 +673,8 @@ void buildDevices(lv_obj_t* scr) {
     lv_obj_t* ic = box(c, 8, (rowH - 24) / 2, 24, 24);
     fill(ic, P.track, LV_OPA_50);
     lv_obj_set_style_radius(ic, 8, 0);
-    lv_obj_center(label(ic, &lv_font_montserrat_12, P.pur, devSymbol(d.icon)));
+    if (d.icon == DevIcon::Monitor) screenIcon(ic, 14, P.pur);
+    else lv_obj_center(label(ic, &lv_font_montserrat_12, P.pur, devSymbol(d.icon)));
     labelAt(c, &lv_font_montserrat_12, P.ink, d.name.c_str(), 40, 2, colW - 40 - 26);
     labelAt(c, &lv_font_montserrat_10, P.mut, d.away ? "away" : d.conn.c_str(), 40, rowH - 15, colW - 40 - 26);
     if (!d.away && d.signal > 0) {
@@ -681,7 +710,7 @@ void buildDiagnose(lv_obj_t* scr) {
   auto cxOf = [](int i) { return kBodyX + kBodyW * (2 * i + 1) / 10; };
   for (int i = 0; i < 4; ++i) {  // connectors behind the nodes
     lv_obj_t* l = box(scr, cxOf(i) + 27, cy - 2, cxOf(i + 1) - cxOf(i) - 54, 4);
-    fill(l, S.st->check[i] == model::Check::Ok ? P.acc : P.track);
+    fill(l, S.st->check[i] == model::Check::Ok ? P.ok : P.track);
     lv_obj_set_style_radius(l, 2, 0);
   }
   for (int i = 0; i < 5; ++i) {
@@ -689,7 +718,7 @@ void buildDiagnose(lv_obj_t* scr) {
     lv_color_t nb = P.track, nf = P.mut, bc = P.track;
     const char* badge = nullptr;
     switch (c) {
-      case model::Check::Ok: nb = P.pur; nf = P.onpur; bc = P.acc; badge = LV_SYMBOL_OK; break;
+      case model::Check::Ok: nb = P.pur; nf = P.onpur; bc = P.ok; badge = LV_SYMBOL_OK; break;
       case model::Check::Warn: nb = P.warn; nf = lv_color_hex(0x3C1E3B); bc = P.warn; badge = "!"; break;
       case model::Check::Bad: nb = P.bad; nf = lv_color_white(); bc = P.bad; badge = LV_SYMBOL_CLOSE; break;
       default: break;
@@ -698,7 +727,8 @@ void buildDiagnose(lv_obj_t* scr) {
     lv_obj_t* n = box(scr, cx - 25, cy - 25, 50, 50);
     fill(n, nb);
     lv_obj_set_style_radius(n, LV_RADIUS_CIRCLE, 0);
-    lv_obj_center(label(n, &lv_font_montserrat_20, nf, icons[i]));
+    if (i == 0) screenIcon(n, 24, nf);
+    else lv_obj_center(label(n, &lv_font_montserrat_20, nf, icons[i]));
     if (badge) {
       lv_obj_t* b = box(scr, cx + 10, cy - 30, 20, 20);
       fill(b, bc);
@@ -996,11 +1026,51 @@ lv_obj_t* settingRow(lv_obj_t* parent, int x, int y, int w, const char* icon, co
   return r;
 }
 
+// "Screensaver after": tap to step through the choices.
+constexpr int kSaverChoices[] = {15, 30, 60, 120, 300, 600};
+
+void saverText(char* b, size_t n, int s) {
+  if (s < 60) snprintf(b, n, "%d s", s);
+  else snprintf(b, n, "%d min", s / 60);
+}
+
+void saverRow(lv_obj_t* scr, int x, int y, int w) {
+  lv_obj_t* r = box(scr, x, y, w, 37);
+  lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+  lv_obj_set_style_border_width(r, 1, 0);
+  lv_obj_set_style_border_color(r, P.line, 0);
+  lv_obj_t* ic = label(r, &lv_font_montserrat_14, P.pur, LV_SYMBOL_EYE_CLOSE);
+  lv_obj_align(ic, LV_ALIGN_LEFT_MID, 2, 0);
+  lv_obj_t* nm = label(r, &lv_font_montserrat_14, P.ink, "Saver after");
+  lv_obj_align(nm, LV_ALIGN_LEFT_MID, 26, 0);
+  char b[16];
+  saverText(b, sizeof b, S.st->saverAfterS);
+  lv_obj_t* v = pill(r, 64, 24, P.track, P.ink, b, &lv_font_montserrat_12);
+  lv_obj_remove_flag(v, LV_OBJ_FLAG_CLICKABLE);  // the whole row steps
+  lv_obj_align(v, LV_ALIGN_RIGHT_MID, -2, 0);
+  onClick(r, [](lv_event_t* e) {
+    int& s = S.st->saverAfterS;
+    size_t i = 0;
+    while (i < sizeof kSaverChoices / sizeof *kSaverChoices && kSaverChoices[i] <= s) ++i;
+    s = i < sizeof kSaverChoices / sizeof *kSaverChoices ? kSaverChoices[i] : kSaverChoices[0];
+    char t[16];
+    saverText(t, sizeof t, s);
+    lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    lv_label_set_text(lv_obj_get_child(lv_obj_get_child(row, 2), 0), t);
+    if (S.cb.settingsChanged) S.cb.settingsChanged();
+  });
+}
+
 void linkCard(lv_obj_t* scr, int i, const char* icon, const char* name, Sub sub) {
   const int w = (kBodyW - 20) / 3;
   lv_obj_t* c = card(scr, kBodyX + i * (w + 10), kBodyBottom - 44, w, 44, 12);
-  lv_obj_t* ic = label(c, &lv_font_montserrat_16, P.acc, icon);
-  lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
+  if (icon) {
+    lv_obj_t* ic = label(c, &lv_font_montserrat_16, P.acc, icon);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
+  } else {  // nullptr = the drawn screen icon
+    lv_obj_t* box20 = box(c, 10, 12, 20, 20);
+    screenIcon(box20, 18, P.acc);
+  }
   lv_obj_t* n = label(c, &lv_font_montserrat_14, P.ink, name);
   lv_obj_align(n, LV_ALIGN_LEFT_MID, 38, 0);
   lv_obj_t* ch = label(c, &lv_font_montserrat_12, P.mut, LV_SYMBOL_RIGHT);
@@ -1054,6 +1124,7 @@ void buildSettings(lv_obj_t* scr) {
   settingRow(scr, x0, y, colW, LV_SYMBOL_IMAGE, "Smileys", &st.smileys);
   settingRow(scr, x0, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Dark theme", &st.dark);
   settingRow(scr, x0, y + 74, colW, LV_SYMBOL_LOOP, "Clock saver", &st.clockSaver);
+  saverRow(scr, x0, y + 111, colW);
   y = kTop + 16;
   settingRow(scr, x1, y, colW, LV_SYMBOL_DOWN, "Auto-dim", &st.autoDim);
   settingRow(scr, x1, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Night window", &st.nightOn);
@@ -1063,7 +1134,7 @@ void buildSettings(lv_obj_t* scr) {
 
   linkCard(scr, 0, LV_SYMBOL_CHARGE, "Speed", Sub::Speed);
   linkCard(scr, 1, LV_SYMBOL_WIFI, "Router", Sub::AboutRouter);
-  linkCard(scr, 2, LV_SYMBOL_IMAGE, "Screen", Sub::AboutScreen);
+  linkCard(scr, 2, nullptr, "Screen", Sub::AboutScreen);
 }
 
 void buildSpeed(lv_obj_t* scr) {
@@ -1332,7 +1403,10 @@ void tick(uint32_t nowMs) {
   State& st = *S.st;
   const bool night = inNight();
   const uint32_t idle = nowMs - S.lastTouch;
-  const uint32_t dimAfter = (night ? 15 : 30) * 1000u, offAfter = (night ? 45 : 120) * 1000u;
+  // Screensaver after the chosen idle time (Settings); at night at most 15 s.
+  // Without the clock saver the screen goes dark 90 s after that.
+  const int saverS = night && st.saverAfterS > 15 ? 15 : st.saverAfterS;
+  const uint32_t dimAfter = saverS * 1000u, offAfter = (saverS + 90) * 1000u;
   Power p = Power::Active;
   if (S.forcedSaver) p = Power::Saver;
   if (st.autoDim) {

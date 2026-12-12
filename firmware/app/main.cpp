@@ -140,7 +140,8 @@ void fillAbout() {
                       {"Time source", g_n.timeValid ? "NTP - synced" : "none yet (no internet)"},
                       {"Power", "USB-C - 5 V"},
                       {"Backlight", std::to_string(g_st.brightness) + " %"},
-                      {"Screensaver", g_st.clockSaver ? "clock, then stays on" : "screen off after idle"},
+                      {"Screensaver", "after " + (g_st.saverAfterS < 60 ? std::to_string(g_st.saverAfterS) + " s" : std::to_string(g_st.saverAfterS / 60) + " min") +
+                                     (g_st.clockSaver ? ", clock stays on" : ", then screen off")},
                       {"Polling", "every 2 s"},
                       {"Router login", g_n.authFailed ? "REFUSED" : (g_n.everReached ? "ok" : "not yet")}};
 }
@@ -440,6 +441,7 @@ void loadSettings() {
   s.speedAuto = g_prefs.getBool("spdauto", s.speedAuto);
   s.planDn = g_prefs.getInt("plandn", s.planDn);
   s.planUp = g_prefs.getInt("planup", s.planUp);
+  s.saverAfterS = g_prefs.getInt("saver", s.saverAfterS);
   g_prefs.end();
 }
 
@@ -460,6 +462,7 @@ void saveSettingsIfDue(uint32_t now) {
   g_prefs.putBool("spdauto", s.speedAuto);
   g_prefs.putInt("plandn", s.planDn);
   g_prefs.putInt("planup", s.planUp);
+  g_prefs.putInt("saver", s.saverAfterS);
   g_prefs.end();
   Serial.println("settings saved");
 }

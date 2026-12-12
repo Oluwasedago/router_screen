@@ -58,6 +58,7 @@ struct State {
   int brightness = 70;
   bool smileys = true, dark = false, clockSaver = true, autoDim = true, nightOn = true, wakeKnock = true,
        wakeAlert = true, chime = true;
+  int saverAfterS = 30;  // idle seconds before the screensaver (Settings)
   bool speedAuto = true;
   int planDn = 100, planUp = 40;
   int lineDn = 100, lineUp = 40;  // router-reported line rate (Mbit/s)
