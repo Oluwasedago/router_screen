@@ -603,7 +603,7 @@ void setup() {
   };
   cb.guestToggle = [] {
     net::request(net::Action::GuestToggle);
-    ui::toast("Changing guest Wi-Fi...");
+    ui::toast(g_st.guestOn ? "Turning guest Wi-Fi off..." : "Turning guest Wi-Fi on...");
   };
   cb.guestNewPassword = [] {
     net::request(net::Action::GuestNewPassword, newGuestPassword());

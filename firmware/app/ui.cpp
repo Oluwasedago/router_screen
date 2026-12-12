@@ -453,16 +453,47 @@ void buildRail(lv_obj_t* scr) {
   }
 }
 
-lv_obj_t* ssidPill(lv_obj_t* parent, const char* text, lv_color_t fg) {
+// Wi-Fi symbol, struck through when off (the symbol font has no "Wi-Fi off").
+lv_obj_t* wifiIcon(lv_obj_t* parent, const lv_font_t* font, lv_color_t col, bool off) {
+  lv_obj_t* g = plain(parent);
+  lv_obj_set_size(g, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_t* l = label(g, font, col, LV_SYMBOL_WIFI);
+  if (!off) return g;
+  lv_obj_set_style_text_opa(l, 150, 0);
+  // One point pair per font size, kept alive for lv_line (it keeps the pointer).
+  struct Pts { const lv_font_t* f; lv_point_precise_t p[2]; };
+  static Pts pool[4] = {};
+  Pts* slot = nullptr;
+  for (auto& s : pool)
+    if (s.f == font || !s.f) { slot = &s; break; }
+  if (!slot) slot = &pool[0];
+  const int h = lv_font_get_line_height(font), w = h * 5 / 4;
+  slot->f = font;
+  slot->p[0] = {static_cast<lv_value_precise_t>(1), static_cast<lv_value_precise_t>(1)};
+  slot->p[1] = {static_cast<lv_value_precise_t>(w - 2), static_cast<lv_value_precise_t>(h - 2)};
+  lv_obj_t* ln = lv_line_create(g);
+  lv_line_set_points(ln, slot->p, 2);
+  lv_obj_set_style_line_color(ln, col, 0);
+  lv_obj_set_style_line_width(ln, h >= 24 ? 3 : 2, 0);
+  lv_obj_set_style_line_rounded(ln, true, 0);
+  lv_obj_add_flag(ln, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_pos(ln, 0, 0);
+  return g;
+}
+
+lv_obj_t* ssidPill(lv_obj_t* parent, const char* text, lv_color_t fg, bool off = false) {
   lv_obj_t* p = plain(parent);
   lv_obj_set_size(p, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   fill(p, P.s1);
   lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(p, 8, 0);
   lv_obj_set_style_pad_ver(p, 3, 0);
-  lv_obj_t* l = label(p, &lv_font_montserrat_12, fg, "");
-  lv_label_set_text_fmt(l, LV_SYMBOL_WIFI " %s", text);
-  fitLabel(l, 120);
+  lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(p, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(p, 5, 0);
+  wifiIcon(p, &lv_font_montserrat_12, fg, off);
+  lv_obj_t* l = label(p, &lv_font_montserrat_12, fg, text);
+  fitLabel(l, 110);
   return p;
 }
 
@@ -498,7 +529,7 @@ void buildTop(lv_obj_t* scr) {
   if (S.page == Page::Home) {
     ssidPill(mid, S.st->ssid.c_str(), P.pur);
     if (S.st->guestOn) ssidPill(mid, S.st->guestSsid.c_str(), P.acc);
-    else lv_obj_set_style_opa(ssidPill(mid, "Guest off", P.mut), 178, 0);
+    else ssidPill(mid, "Guest off", P.mut, true);
   }
   S.clock = label(top, &lv_font_montserrat_14, P.mut, S.st->home.clock);
   label(top, &lv_font_montserrat_14, P.mut, LV_SYMBOL_WIFI);
@@ -811,7 +842,8 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
   lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(col, 6, 0);
   lv_obj_center(col);
-  label(col, &lv_font_montserrat_28, ic, icon);
+  if (icon) label(col, &lv_font_montserrat_28, ic, icon);
+  else wifiIcon(col, &lv_font_montserrat_28, ic, true);  // nullptr: Wi-Fi off
   lv_obj_t* n = label(col, &lv_font_montserrat_14, fg, name);
   lv_obj_set_width(n, w - 8);
   lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
@@ -838,7 +870,8 @@ void buildActions(lv_obj_t* scr) {
   else if (!S.st->guestOn) snprintf(gs, sizeof gs, "off");
   else if (S.st->guestCount >= 0) snprintf(gs, sizeof gs, "on - %d connected", S.st->guestCount);
   else snprintf(gs, sizeof gs, "on");
-  lv_obj_t* g = actionCard(scr, 2, LV_SYMBOL_WIFI, "Guest Wi-Fi", gs, 0);
+  const bool guestOff = S.st->guestKnown && !S.st->guestOn;
+  lv_obj_t* g = actionCard(scr, 2, guestOff ? nullptr : LV_SYMBOL_WIFI, "Guest Wi-Fi", gs, 0);
   onClick(g, [](lv_event_t*) { go(Page::Actions, Sub::Guest); });
   lv_obj_t* s = actionCard(scr, 3, LV_SYMBOL_EYE_CLOSE, "Screensaver", "show now", 0);
   onClick(s, [](lv_event_t*) {
@@ -964,7 +997,7 @@ void buildGuest(lv_obj_t* scr) {
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(col, 8, 0);
     lv_obj_center(col);
-    label(col, &lv_font_montserrat_28, P.mut, LV_SYMBOL_WIFI);
+    wifiIcon(col, &lv_font_montserrat_28, P.mut, true);
     label(col, &lv_font_montserrat_20, P.ink, "Guest Wi-Fi is off");
     label(col, &lv_font_montserrat_12, P.mut, st.guestSsid.c_str());
     lv_obj_t* on = pill(col, 110, 34, P.acc, lv_color_white(), "Turn on");
