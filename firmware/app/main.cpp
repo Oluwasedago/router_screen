@@ -1,16 +1,19 @@
-// router_screen app: all pages in LVGL with fake data (roadmap step 3).
-// Display path as verified in bring-up: ST7796 over SPI mode 0, landscape
-// rotation 1, touch mapping 5. Live router data comes later (step 4).
-// Every value below is example data, kept anonymous.
+// router_screen app: all pages in LVGL, live data from the router over Wi-Fi
+// and TR-064 (roadmap step 4). Display path as verified in bring-up: ST7796
+// over SPI mode 0, landscape rotation 1, touch mapping 5.
+// Not measured yet: internet ping and DNS timing (shown as "not measured").
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
 #include <esp_heap_caps.h>
 #include <lvgl.h>
+#include <time.h>
 
 #include "board.h"
 #include "hw.h"
 #include "model.h"
+#include "net.h"
+#include "secrets.h"
 #include "ui.h"
 
 namespace {
@@ -18,6 +21,7 @@ namespace {
 constexpr uint8_t kRotation = 1;
 constexpr int32_t kLcdSpiHz = 40000000;
 constexpr int kW = 480, kH = 320, kBufLines = 40;
+constexpr uint32_t kRebootExpectMs = 75000;  // measured ~72 s on the 5690 Pro (docs/router-tr064.md)
 
 Arduino_DataBus* bus = new Arduino_HWSPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI, LCD_MISO);
 Arduino_ST7796* gfx = new Arduino_ST7796(bus, LCD_RST, kRotation, true /* IPS */, LCD_NATIVE_W, LCD_NATIVE_H);
@@ -47,133 +51,315 @@ void readTouch(lv_indev_t*, lv_indev_data_t* data) {
   data->point.y = last.y;
 }
 
-// ---- Fake data ----
+// ---- Live data -> ui::State ----
 ui::State g_st;
-enum class Scn { Ok, Slow, WanDown, RouterDown, Rebooting };
-Scn g_scn = Scn::Ok;
-double g_tgtDn = 14, g_tgtUp = 4, g_peakDn = 0, g_peakUp = 0;
-uint32_t g_rebootUntil = 0, g_since = 0;
-
-double rnd() { return static_cast<double>(esp_random()) / 4294967295.0; }
-
-void newTargets() {
-  const double fac = g_scn == Scn::Ok ? 1 : (g_scn == Scn::Slow ? 0.25 : 0);
-  auto pick = [&](double max, double& tgt) {
-    if (fac == 0) tgt = 0;
-    else if (rnd() < 0.3 || tgt < max * 0.02) tgt = max * (0.03 + rnd() * (rnd() < 0.25 ? 0.8 : 0.3));
-  };
-  pick(g_st.lineDn * fac, g_tgtDn);
-  pick(g_st.lineUp * fac, g_tgtUp);
-}
+model::MoodEngine g_mood;
+net::Snapshot g_n;
+uint32_t g_lastPolls = 0, g_lastToast = 0, g_moodSince = 0;
+model::Mood g_prevMood = model::Mood::Happy;
+bool g_rebootFed = false;
+double g_tgtDn = 0, g_tgtUp = 0, g_peakDn = 0, g_peakUp = 0;
+std::string g_structSig;
 
 std::string mmss(uint32_t s) {
-  char b[12];
+  char b[16];
   snprintf(b, sizeof b, "%lu:%02lu", static_cast<unsigned long>(s / 60), static_cast<unsigned long>(s % 60));
   return b;
 }
 
-void fillAboutScreen() {
+std::string uptimeText(uint32_t s) {
+  char b[24];
+  if (s >= 86400) snprintf(b, sizeof b, "%lud %02luh %02lum", s / 86400UL, (s / 3600UL) % 24, (s / 60UL) % 60);
+  else snprintf(b, sizeof b, "%luh %02lum", s / 3600UL, (s / 60UL) % 60);
+  return b;
+}
+
+bool wanUp() { return g_n.haveWan && g_n.wan.connected(); }
+
+int lineMbps(uint32_t bps, int fallback) { return bps ? static_cast<int>(bps / 1000000UL) : fallback; }
+
+ui::Device toDevice(const tr064::HostEntry& h) {
+  ui::Device d;
+  d.name = !h.hostName.empty() ? h.hostName : (!h.ipAddress.empty() ? h.ipAddress : h.macAddress);
+  const bool wifi = h.interfaceType.find("802.11") != std::string::npos;
+  d.conn = wifi ? "Wi-Fi" : (h.interfaceType == "Ethernet" ? "LAN" : h.interfaceType);
+  if (!h.ipAddress.empty()) d.conn += " - " + h.ipAddress;
+  d.icon = wifi ? ui::DevIcon::Tablet : ui::DevIcon::Monitor;
+  d.signal = 0;  // TR-064 host list gives no signal strength
+  d.away = !h.active;
+  return d;
+}
+
+void fillAbout() {
+  const tr064::DeviceInfo& i = g_n.info;
+  const bool have = g_n.everReached;
+  std::string line = "not reported";
+  if (g_n.haveLink) {
+    line = g_n.link.accessType.empty() ? std::string("line") : g_n.link.accessType;
+    line += " - " + g_n.link.physicalLinkStatus;
+    if (g_n.link.downstreamMaxBitRate)
+      line += " - " + std::to_string(lineMbps(g_n.link.downstreamMaxBitRate, 0)) + "/" +
+              std::to_string(lineMbps(g_n.link.upstreamMaxBitRate, 0)) + " Mbit/s";
+  }
+  char scale[48];
+  snprintf(scale, sizeof scale, "%s - %d/%d", g_st.speedAuto ? "auto" : "plan",
+           model::scaleFor(g_st.home.downBase).top, model::scaleFor(g_st.home.upBase).top);
+  std::string wifi = g_st.ssid.empty() ? "-" : g_st.ssid;
+  if (g_st.guestKnown && g_st.guestOn) wifi += " + guest";
+  const uint32_t ago = g_n.lastOkMs ? (millis() - g_n.lastOkMs) / 1000 : 0;
+  g_st.aboutRouter = {
+      {"Model", have ? i.modelName : "-"},
+      {"Firmware", have ? i.softwareVersion : "-"},
+      {"Uptime", have && g_n.routerReachable ? uptimeText(i.uptimeSeconds) : "-"},
+      {"Line", line},
+      {"Internet", g_n.haveWan ? g_n.wan.connectionStatus : "-"},
+      {"WAN address", g_n.externalIp.empty() ? "none" : g_n.externalIp},
+      {"Router address", ROUTER_HOST},
+      {"Wi-Fi", wifi},
+      {"Gauge scale", scale},
+      {"Last answer", g_n.lastOkMs ? (ago < 5 ? std::string("just now") : std::to_string(ago) + " s ago") : "never"}};
+
+  char rssi[24];
+  snprintf(rssi, sizeof rssi, "%d dBm", g_n.rssi);
   g_st.aboutScreen = {{"Board", "Waveshare ESP32-S3 3.5\" (-C)"},
-                      {"Firmware", "v0.1 - fake data"},
-                      {"Address", "192.168.178.57"},
-                      {"Wi-Fi signal", "-52 dBm"},
-                      {"Time source", "none yet (no NTP)"},
+                      {"Firmware", "v0.2 - live data"},
+                      {"Address", g_n.wifiUp ? g_n.ip : "not connected"},
+                      {"Wi-Fi signal", g_n.wifiUp ? rssi : "-"},
+                      {"Time source", g_n.timeValid ? "NTP - synced" : "none yet (no internet)"},
                       {"Power", "USB-C - 5 V"},
                       {"Backlight", std::to_string(g_st.brightness) + " %"},
                       {"Screensaver", g_st.clockSaver ? "clock, then stays on" : "screen off after idle"},
-                      {"Polling", "2 s (planned)"},
-                      {"Display", "ST7796, SPI mode 0"}};
+                      {"Polling", "every 2 s"},
+                      {"Router login", g_n.authFailed ? "REFUSED" : (g_n.everReached ? "ok" : "not yet")}};
 }
 
-void fillAboutRouter() {
-  const bool stale = g_scn == Scn::RouterDown || g_scn == Scn::Rebooting;
-  char line[48], scale[48];
-  snprintf(line, sizeof line, "Fibre - %d/%d Mbit/s link", g_st.lineDn, g_st.lineUp);
-  if (g_st.speedAuto) snprintf(scale, sizeof scale, "auto - %d/%d", model::scaleFor(g_st.home.downBase).top,
-                                 model::scaleFor(g_st.home.upBase).top);
-  else snprintf(scale, sizeof scale, "plan - %d/%d", g_st.planDn, g_st.planUp);
-  g_st.aboutRouter = {{"Model", "FRITZ!Box 5690 Pro"},
-                      {"Firmware", "FRITZ!OS 8.xx"},
-                      {"Uptime", stale ? "-" : "12d 06h 40m"},
-                      {"Line", line},
-                      {"WAN address", g_scn == Scn::WanDown ? "none" : "203.0.113.42"},
-                      {"Router address", "192.168.178.1"},
-                      {"DNS", "from the provider"},
-                      {"Wi-Fi", g_st.ssid + (g_st.guestOn ? " + guest" : "")},
-                      {"Gauge scale", scale},
-                      {"Last polled", stale ? "last known" : "2 s ago"}};
-}
-
-void applyScenario() {
+void applySnapshot(uint32_t now) {
   using model::Check;
   using model::Mood;
   ui::HomeData& h = g_st.home;
-  const uint32_t since = (millis() - g_since) / 1000;
-  const bool down = g_scn == Scn::RouterDown || g_scn == Scn::Rebooting;
-  g_st.routerStale = down;
-  h.devices = down ? -1 : 14;
-  h.radiosOn = down ? -1 : (g_st.guestOn ? 4 : 3);
-  h.radiosTotal = g_st.guestOn ? 4 : 3;
-  h.latencyMs = g_scn == Scn::Ok ? 4 : (g_scn == Scn::Slow ? 140 : -1);
-  static const char* const okLine[2] = {"Wi-Fi OK", "1 ms"};
-  auto set = [](int i, Check c, const std::string& t) {
-    g_st.check[i] = c;
-    g_st.checkText[i] = t;
-  };
-  const std::string rates = std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp);
-  switch (g_scn) {
-    case Scn::Ok:
-      h.mood = Mood::Happy;
-      h.moodSub = "Fibre online - up 12d 06h";
-      h.saverStatus = "Connected - 4 ms";
-      set(0, Check::Ok, okLine[0]); set(1, Check::Ok, okLine[1]); set(2, Check::Ok, rates);
-      set(3, Check::Ok, "11 ms"); set(4, Check::Ok, "18 ms");
-      g_st.verdict = "Everything checks out.";
+  const bool up = wanUp();
+
+  // Wi-Fi names and guest network (WLAN 1 = main 2.4 GHz, 4 = guest)
+  g_st.ssid = g_n.haveWlan[0] ? g_n.wlan[0].ssid : "";
+  const int gi = tr064::Client::kGuestWlan - 1;
+  g_st.guestKnown = g_n.haveWlan[gi];
+  if (g_st.guestKnown) {
+    g_st.guestOn = g_n.wlan[gi].enabled;
+    g_st.guestSsid = g_n.wlan[gi].ssid;
+  }
+  if (g_n.haveGuestPw) g_st.guestPw = g_n.guestPw;
+  int on = 0, total = 0;
+  for (int i = 0; i < 3; ++i)
+    if (g_n.haveWlan[i]) {
+      ++total;
+      on += g_n.wlan[i].enabled;
+    }
+  if (g_st.guestKnown && g_st.guestOn) ++total, ++on;
+  h.radiosOn = g_n.routerReachable && total ? on : -1;
+  h.radiosTotal = total;
+
+  // Devices
+  if (g_n.haveHosts) {
+    g_st.devices.clear();
+    int active = 0;
+    for (const auto& host : g_n.hosts) {
+      g_st.devices.push_back(toDevice(host));
+      active += host.active;
+    }
+    h.devices = g_n.routerReachable ? active : -1;
+    g_st.devicesNote = "from the router";
+  } else {
+    h.devices = -1;
+    g_st.devicesNote = "not read yet";
+  }
+  g_st.routerStale = !g_n.routerReachable;
+
+  // Line rate for the gauge scale
+  if (g_n.haveLink && g_n.link.downstreamMaxBitRate) {
+    g_st.lineDn = lineMbps(g_n.link.downstreamMaxBitRate, 100);
+    g_st.lineUp = lineMbps(g_n.link.upstreamMaxBitRate, 40);
+  }
+  g_tgtDn = g_n.rateValid && up ? g_n.downMbps : 0;
+  g_tgtUp = g_n.rateValid && up ? g_n.upMbps : 0;
+
+  // Mood: one sample per completed poll (3 agreeing samples to change)
+  if (g_n.rebooting && !g_rebootFed) {
+    g_mood.rebootSent(now);
+    g_rebootFed = true;
+  }
+  if (!g_n.rebooting) g_rebootFed = false;
+  if (g_n.polls != g_lastPolls || !g_n.wifiUp) {
+    g_lastPolls = g_n.polls;
+    model::Observation o;
+    o.routerReachable = g_n.wifiUp && g_n.routerReachable;
+    o.wanUp = up;
+    o.internetOk = up;  // no ping yet: trust the WAN state
+    o.latencyMs = -1;
+    o.radiosOn = !g_n.haveWlan[0] || on > 0;
+    o.routerUptimeReset = g_n.uptimeReset;
+    h.mood = g_mood.update(o, now);
+  }
+  if (h.mood != g_prevMood) {
+    g_prevMood = h.mood;
+    g_moodSince = now;
+  }
+  const uint32_t since = (now - g_moodSince) / 1000;
+  const uint32_t okAgo = g_n.lastOkMs ? (now - g_n.lastOkMs) / 1000 : 0;
+  switch (h.mood) {
+    case Mood::Happy: {
+      std::string t = g_n.haveLink && !g_n.link.accessType.empty() ? g_n.link.accessType : "Internet";
+      h.moodSub = t + " online - router up " + uptimeText(g_n.info.uptimeSeconds);
+      h.saverStatus = "Connected";
       break;
-    case Scn::Slow:
-      h.mood = Mood::Meh;
-      h.moodSub = "Latency 140 ms - speed at 25 % of normal";
-      h.saverStatus = "Slow - 140 ms";
-      set(0, Check::Ok, okLine[0]); set(1, Check::Ok, okLine[1]); set(2, Check::Ok, rates);
-      set(3, Check::Warn, "140 ms"); set(4, Check::Warn, "210 ms");
-      g_st.verdict = "The line is up but the path is congested. Check again in a few minutes.";
+    }
+    case Mood::Meh:
+      h.moodSub = "Some Wi-Fi radios are off";
+      h.saverStatus = "Wi-Fi radio off";
       break;
-    case Scn::WanDown:
-      h.mood = Mood::Worried;
-      h.moodSub = "Router is fine, the line is not - " + mmss(since);
+    case Mood::Worried:
+      h.moodSub = "Router is fine, the line is not (" +
+                  (g_n.haveWan ? g_n.wan.connectionStatus : std::string("no WAN status")) + ") - " + mmss(since);
       h.saverStatus = "No internet - " + mmss(since);
-      set(0, Check::Ok, okLine[0]); set(1, Check::Ok, okLine[1]); set(2, Check::Bad, "no address");
-      set(3, Check::Bad, "timeout"); set(4, Check::Bad, "no answer");
-      g_st.verdict = "The break is between the router and your provider. Try Reconnect; if it stays down, call your provider.";
       break;
-    case Scn::RouterDown:
-      h.mood = Mood::Down;
-      h.moodSub = "Last seen " + mmss(since) + " ago";
-      h.saverStatus = "Router silent - " + mmss(since);
-      set(0, Check::Ok, okLine[0]); set(1, Check::Bad, "no answer"); set(2, Check::Unknown, "unknown");
-      set(3, Check::Unknown, "unknown"); set(4, Check::Unknown, "unknown");
-      g_st.verdict = "The router is not answering. Check its power and the Wi-Fi link to this screen.";
+    case Mood::Down:
+      if (!g_n.wifiUp) h.moodSub = "This screen is not on Wi-Fi";
+      else if (g_n.authFailed) h.moodSub = "Router refused the login (check screen-user)";
+      else if (g_n.lastOkMs) h.moodSub = "Last answer " + mmss(okAgo) + " ago";
+      else h.moodSub = "Not reached yet";
+      h.saverStatus = g_n.wifiUp ? "Router silent" : "No Wi-Fi";
       break;
-    case Scn::Rebooting: {
-      const uint32_t left = g_rebootUntil > millis() ? (g_rebootUntil - millis()) / 1000 : 0;
-      h.mood = Mood::Rebooting;
-      h.moodSub = "Back in about " + mmss(left);
+    case Mood::Rebooting: {
+      const uint32_t el = now - g_n.rebootSentMs;
+      h.moodSub = el < kRebootExpectMs ? "Back in about " + mmss((kRebootExpectMs - el) / 1000)
+                                       : "Taking longer than usual - " + mmss(el / 1000);
       h.saverStatus = "Rebooting...";
-      set(0, Check::Ok, okLine[0]); set(1, Check::Bad, "restarting"); set(2, Check::Unknown, "waiting");
-      set(3, Check::Unknown, "waiting"); set(4, Check::Unknown, "waiting");
-      g_st.verdict = "Wait for the router to finish restarting.";
       break;
     }
   }
-  fillAboutRouter();
+  h.latencyMs = -1;
+
+  // Diagnose
+  model::DiagnoseInput di;
+  di.screenWifiOk = g_n.wifiUp;
+  di.routerReachable = g_n.routerReachable;
+  di.rebooting = g_n.rebooting;
+  di.wanUp = up;
+  di.internetOk = up;
+  di.dnsOk = up;
+  const model::DiagnoseResult dr = model::diagnose(di);
+  for (int i = 0; i < 5; ++i) g_st.check[i] = dr.node[i];
+  g_st.checkText[0] = g_n.wifiUp ? "Wi-Fi OK" : "no Wi-Fi";
+  g_st.checkText[1] = g_n.rebooting ? "restarting"
+                      : g_n.authFailed ? "login refused"
+                      : g_n.routerReachable ? "answers"
+                                            : "no answer";
+  if (!g_n.routerReachable || g_n.rebooting) {
+    g_st.checkText[2] = g_st.checkText[3] = g_st.checkText[4] = "unknown";
+  } else if (!up) {
+    g_st.checkText[2] = g_n.haveWan ? g_n.wan.connectionStatus : "no status";
+    g_st.checkText[3] = "no route";
+    g_st.checkText[4] = "no route";
+  } else {
+    g_st.checkText[2] = std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp);
+    g_st.check[3] = g_st.check[4] = Check::Unknown;  // ping and DNS timing not built yet
+    g_st.checkText[3] = g_st.checkText[4] = "not measured";
+  }
+  switch (dr.verdict) {
+    case model::Verdict::ScreenOffline:
+      g_st.verdict = "This screen is not on Wi-Fi. Check that the router's 2.4 GHz Wi-Fi is on and in range.";
+      break;
+    case model::Verdict::Rebooting: g_st.verdict = "Wait for the router to finish restarting."; break;
+    case model::Verdict::RouterDown:
+      g_st.verdict = g_n.authFailed ? "The router answers but refuses the screen's login. Check the screen-user password."
+                                    : "The router is not answering. Check its power and the Wi-Fi link to this screen.";
+      break;
+    case model::Verdict::WanDown:
+      g_st.verdict = "The router is fine but has no internet connection. If a line is connected, try Reconnect; "
+                     "if it stays down, call your provider.";
+      break;
+    default:
+      g_st.verdict = "Router and line are up. Internet ping and DNS checks are not built yet.";
+      break;
+  }
+  g_st.checkedAt = "live - polled every 2 s";
+  g_st.lastReboot = g_n.everReached ? "Router up " + uptimeText(g_n.info.uptimeSeconds) : "Router not reached yet";
+
+  fillAbout();
+
+  // Toast from the last user action
+  if (g_n.toastVersion != g_lastToast) {
+    g_lastToast = g_n.toastVersion;
+    if (!g_n.toast.empty()) ui::toast(g_n.toast.c_str());
+  }
+
+  // Rebuild the page only when something structural changed
+  std::string sig = g_st.ssid + "|" + g_st.guestSsid + "|" + g_st.guestPw + "|" + std::to_string(g_st.guestOn) +
+                    std::to_string(g_st.guestKnown) + "|" + std::to_string(g_n.hostsVersion) + "|" +
+                    std::to_string(static_cast<int>(h.mood)) + "|" + g_st.verdict + "|" + g_st.devicesNote +
+                    std::to_string(g_st.routerStale);
+  for (int i = 0; i < 5; ++i) sig += "|" + std::to_string(static_cast<int>(g_st.check[i])) + g_st.checkText[i];
+  if (sig != g_structSig) {
+    g_structSig = sig;
+    ui::rebuild();
+  }
 }
 
-void setScenario(Scn s) {
-  g_scn = s;
-  g_since = millis();
-  applyScenario();
-  newTargets();
-  ui::rebuild();
+void updateClock() {
+  ui::HomeData& h = g_st.home;
+  time_t t = time(nullptr);
+  if (t > 1700000000) {
+    struct tm lt;
+    localtime_r(&t, &lt);
+    strftime(h.clock, sizeof h.clock, "%H:%M", &lt);
+    h.minuteOfDay = lt.tm_hour * 60 + lt.tm_min;
+    char d[40];
+    strftime(d, sizeof d, "%A %d %B", &lt);
+    g_st.dateText = d;
+  } else {
+    snprintf(h.clock, sizeof h.clock, "--:--");
+    h.minuteOfDay = -1;
+    g_st.dateText = "No time yet - the router has no internet";
+  }
+}
+
+void logStatus(uint32_t now) {
+  static uint32_t last = 0;
+  if (now - last < 5000) return;
+  last = now;
+  Serial.printf("wifi=%d ip=%s rssi=%d time=%d | router=%d last=%s auth_failed=%d model='%s' fw='%s' up=%lus | "
+                "wan=%s link=%s %lu/%lu | rate=%d %.2f/%.2f | hosts=%u wlan=%d%d%d%d guest_pw=%d | mood=%s polls=%lu\n",
+                g_n.wifiUp, g_n.ip.c_str(), g_n.rssi, g_n.timeValid, g_n.routerReachable,
+                tr064::resultName(g_n.lastResult), g_n.authFailed, g_n.info.modelName.c_str(),
+                g_n.info.softwareVersion.c_str(), static_cast<unsigned long>(g_n.info.uptimeSeconds),
+                g_n.haveWan ? g_n.wan.connectionStatus.c_str() : "-",
+                g_n.haveLink ? g_n.link.physicalLinkStatus.c_str() : "-",
+                static_cast<unsigned long>(g_n.link.downstreamMaxBitRate),
+                static_cast<unsigned long>(g_n.link.upstreamMaxBitRate), g_n.rateValid, g_n.downMbps, g_n.upMbps,
+                static_cast<unsigned>(g_n.hosts.size()), g_n.haveWlan[0], g_n.haveWlan[1], g_n.haveWlan[2],
+                g_n.haveWlan[3], g_n.haveGuestPw, model::moodName(g_st.home.mood),
+                static_cast<unsigned long>(g_n.polls));
+}
+
+void tick() {
+  static uint32_t lastSnap = 0, lastStep = 0;
+  const uint32_t now = millis();
+  if (now - lastSnap >= 250) {
+    lastSnap = now;
+    g_n = net::snapshot();
+    updateClock();
+    applySnapshot(now);
+    logStatus(now);
+  }
+  if (now - lastStep < 50) return;
+  lastStep = now;
+  ui::HomeData& h = g_st.home;  // ease the needles toward the measured rate
+  h.downMbps += (g_tgtDn - h.downMbps) * 0.15;
+  h.upMbps += (g_tgtUp - h.upMbps) * 0.15;
+  if (h.downMbps > g_peakDn) g_peakDn = h.downMbps;
+  if (h.upMbps > g_peakUp) g_peakUp = h.upMbps;
+  h.downBase = g_st.speedAuto ? max(static_cast<double>(g_st.lineDn), g_peakDn) : g_st.planDn;
+  h.upBase = g_st.speedAuto ? max(static_cast<double>(g_st.lineUp), g_peakUp) : g_st.planUp;
+  ui::refresh();
 }
 
 std::string newGuestPassword() {
@@ -183,37 +369,6 @@ std::string newGuestPassword() {
   snprintf(pw, sizeof pw, "%s-%s-%lu", a[esp_random() % 8], b[esp_random() % 6],
            static_cast<unsigned long>(1000 + esp_random() % 9000));
   return pw;
-}
-
-void tick() {
-  static uint32_t lastTarget = 0, lastStep = 0, lastSec = 0;
-  const uint32_t now = millis();
-  if (g_scn == Scn::Rebooting && now >= g_rebootUntil) {
-    setScenario(Scn::Ok);
-    ui::toast("Router is back.");
-  }
-  if (now - lastTarget > 2000) {
-    lastTarget = now;
-    newTargets();
-  }
-  if (now - lastSec >= 1000) {  // counters in the mood lines
-    lastSec = now;
-    if (g_scn != Scn::Ok && g_scn != Scn::Slow) applyScenario();
-  }
-  if (now - lastStep < 50) return;
-  lastStep = now;
-  ui::HomeData& h = g_st.home;
-  h.downMbps += (g_tgtDn - h.downMbps) * 0.12;
-  h.upMbps += (g_tgtUp - h.upMbps) * 0.12;
-  if (h.downMbps > g_peakDn) g_peakDn = h.downMbps;
-  if (h.upMbps > g_peakUp) g_peakUp = h.upMbps;
-  h.downBase = g_st.speedAuto ? max(static_cast<double>(g_st.lineDn), g_peakDn) : g_st.planDn;
-  h.upBase = g_st.speedAuto ? max(static_cast<double>(g_st.lineUp), g_peakUp) : g_st.planUp;
-  const uint32_t mins = 12 * 60 + now / 60000;  // demo clock from 12:00 (no NTP yet)
-  h.minuteOfDay = static_cast<int>(mins % 1440);
-  snprintf(h.clock, sizeof h.clock, "%02lu:%02lu", static_cast<unsigned long>((mins / 60) % 24),
-           static_cast<unsigned long>(mins % 60));
-  ui::refresh();
 }
 
 }  // namespace
@@ -239,60 +394,34 @@ void setup() {
   lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(in, readTouch);
 
-  // Example data (anonymous; real names never go in git)
-  g_st.ssid = "HomeNet";
-  g_st.guestSsid = "HomeNet-Guest";
-  g_st.guestPw = "Maple-Harbor-4821";
-  g_st.guestCount = 2;
-  g_st.lastReboot = "Last reboot 12 days ago - example";
-  g_st.checkedAt = "checked just now - example";
-  g_st.dateText = "Demo clock - no time source yet";
-  using ui::DevIcon;
-  g_st.devices = {{"Laptop", "LAN", DevIcon::Monitor, 3, false},
-                  {"Phone", "Wi-Fi 5 GHz", DevIcon::Tablet, 3, false},
-                  {"Phone 2", "Wi-Fi 5 GHz", DevIcon::Tablet, 2, false},
-                  {"Dashboard tablet", "Wi-Fi 5 GHz", DevIcon::Tablet, 3, false},
-                  {"Kids' tablet", "Wi-Fi 5 GHz", DevIcon::Tablet, 2, false},
-                  {"Living-room TV", "Wi-Fi 5 GHz", DevIcon::Monitor, 2, false},
-                  {"Access point", "LAN", DevIcon::Wifi, 3, false},
-                  {"Repeater", "LAN", DevIcon::Wifi, 3, false},
-                  {"NAS", "LAN", DevIcon::Drive, 3, false},
-                  {"Printer", "Wi-Fi 2.4 GHz", DevIcon::Monitor, 2, false},
-                  {"Washing machine", "Wi-Fi 2.4 GHz", DevIcon::Loop, 1, false},
-                  {"Doorbell", "Wi-Fi 2.4 GHz", DevIcon::Bell, 2, false},
-                  {"Thermostat", "Wi-Fi 2.4 GHz", DevIcon::Tint, 2, false},
-                  {"Smart plug", "Wi-Fi 2.4 GHz", DevIcon::Plug, 1, false},
-                  {"Guest phone", "Guest Wi-Fi", DevIcon::Tablet, 0, true},
-                  {"Old laptop", "LAN", DevIcon::Monitor, 0, true}};
-  fillAboutScreen();
-  applyScenario();
+  net::begin();
+  g_n = net::snapshot();
+  updateClock();
+  applySnapshot(millis());
 
   ui::Callbacks cb;
   cb.setBacklight = [](int pct) { hw::backlightSet(static_cast<uint8_t>(pct)); };
-  cb.reconnect = [] { ui::toast("Reconnecting the line... (demo, nothing sent)"); };
+  cb.reconnect = [] {
+    net::request(net::Action::Reconnect);
+    ui::toast("Sending reconnect to the router...");
+  };
   cb.reboot = [] {
-    g_rebootUntil = millis() + 72000;  // the real FRITZ!Box took ~72 s (docs/router-tr064.md)
-    setScenario(Scn::Rebooting);
-    ui::toast("Reboot sent (demo). The router takes about 72 s.");
+    net::request(net::Action::Reboot);
+    ui::toast("Sending reboot to the router...");
   };
   cb.guestToggle = [] {
-    g_st.guestOn = !g_st.guestOn;
-    applyScenario();
-    ui::rebuild();
-    ui::toast(g_st.guestOn ? "Guest Wi-Fi on (demo)" : "Guest Wi-Fi off (demo)");
+    net::request(net::Action::GuestToggle);
+    ui::toast("Changing guest Wi-Fi...");
   };
   cb.guestNewPassword = [] {
-    g_st.guestPw = newGuestPassword();
-    g_st.guestCount = 0;
-    ui::rebuild();
-    ui::toast("New guest password set (demo). Guests must rejoin.");
+    net::request(net::Action::GuestNewPassword, newGuestPassword());
+    ui::toast("Setting a new guest password...");
   };
-  cb.rerunChecks = [] { ui::toast("Checks run again (demo)."); };
-  cb.moodTap = [] { setScenario(static_cast<Scn>((static_cast<int>(g_scn) + 1) % 5)); };
-  cb.settingsChanged = [] {
-    fillAboutScreen();
-    fillAboutRouter();
+  cb.rerunChecks = [] {
+    net::request(net::Action::Refresh);
+    ui::toast("Checking again...");
   };
+  cb.settingsChanged = [] { fillAbout(); };
   ui::begin(&g_st, cb);
   Serial.printf("router_screen app: display %s, touch %s, buffers %s\n", disp ? "ok" : "FAILED",
                 touch ? "ok" : "not found", (b1 && b2) ? "ok" : "FAILED");

@@ -11,6 +11,9 @@
 #include <cstring>
 #include <initializer_list>
 
+extern const uint8_t kMontserratSemiBoldTtf[];
+extern const size_t kMontserratSemiBoldTtfSize;
+
 namespace ui {
 namespace {
 
@@ -527,6 +530,7 @@ void buildHome(lv_obj_t* scr) {
   lv_obj_set_style_border_width(S.strip, 5, 0);
   onClick(S.strip, [](lv_event_t*) {
     if (S.cb.moodTap) S.cb.moodTap();
+    else go(Page::Diagnose);
   });
   S.face = box(S.strip, 8, (kStripH - 46) / 2, 46, 46);
 
@@ -589,7 +593,7 @@ void buildDevices(lv_obj_t* scr) {
       S.needRebuild = true;
     });
   } else {
-    lv_obj_t* n = label(scr, &lv_font_montserrat_10, P.mut, "example data");
+    lv_obj_t* n = label(scr, &lv_font_montserrat_10, P.mut, S.st->devicesNote.c_str());
     lv_obj_align(n, LV_ALIGN_TOP_RIGHT, -kPad, kTop + 4);
   }
 
@@ -609,9 +613,9 @@ void buildDevices(lv_obj_t* scr) {
     fill(ic, P.track, LV_OPA_50);
     lv_obj_set_style_radius(ic, 8, 0);
     lv_obj_center(label(ic, &lv_font_montserrat_12, P.pur, devSymbol(d.icon)));
-    labelAt(c, &lv_font_montserrat_12, P.ink, d.name, 40, 2, colW - 40 - 26);
-    labelAt(c, &lv_font_montserrat_10, P.mut, d.away ? "away" : d.conn, 40, rowH - 15, colW - 40 - 26);
-    if (!d.away) {
+    labelAt(c, &lv_font_montserrat_12, P.ink, d.name.c_str(), 40, 2, colW - 40 - 26);
+    labelAt(c, &lv_font_montserrat_10, P.mut, d.away ? "away" : d.conn.c_str(), 40, rowH - 15, colW - 40 - 26);
+    if (!d.away && d.signal > 0) {
       for (int b = 0; b < 3; ++b) {
         const int bh = 4 + 4 * b;
         lv_obj_t* bar = box(c, colW - 8 - 13 + b * 5, rowH / 2 + 6 - bh, 3, bh);
@@ -728,8 +732,10 @@ void buildActions(lv_obj_t* scr) {
     if (S.cb.reboot) S.cb.reboot();
   });
   char gs[32];
-  if (S.st->guestOn) snprintf(gs, sizeof gs, "on - %d connected", S.st->guestCount);
-  else snprintf(gs, sizeof gs, "off");
+  if (!S.st->guestKnown) snprintf(gs, sizeof gs, "not read yet");
+  else if (!S.st->guestOn) snprintf(gs, sizeof gs, "off");
+  else if (S.st->guestCount >= 0) snprintf(gs, sizeof gs, "on - %d connected", S.st->guestCount);
+  else snprintf(gs, sizeof gs, "on");
   lv_obj_t* g = actionCard(scr, 2, LV_SYMBOL_WIFI, "Guest Wi-Fi", gs, 0);
   onClick(g, [](lv_event_t*) { go(Page::Actions, Sub::Guest); });
   lv_obj_t* s = actionCard(scr, 3, LV_SYMBOL_EYE_CLOSE, "Screensaver", "show now", 0);
@@ -797,7 +803,8 @@ void buildGuest(lv_obj_t* scr) {
 
   const int barY = kTop + cardH + 10;
   char gn[32];
-  if (st.guestCount == 0) snprintf(gn, sizeof gn, "No guests connected");
+  if (st.guestCount < 0) snprintf(gn, sizeof gn, "Guest Wi-Fi is on");
+  else if (st.guestCount == 0) snprintf(gn, sizeof gn, "No guests connected");
   else snprintf(gn, sizeof gn, "%d guest%s connected", st.guestCount, st.guestCount == 1 ? "" : "s");
   labelAt(scr, &lv_font_montserrat_14, P.mut, gn, kBodyX + 2, barY + 11, 150);
   lv_obj_t* off = pill(scr, 90, 38, P.s1, P.ink, "Turn off");
@@ -823,7 +830,7 @@ void buildGuest(lv_obj_t* scr) {
   makeHold(np, [] {
     if (S.cb.guestNewPassword) S.cb.guestNewPassword();
   });
-  lv_obj_t* f = label(scr, &lv_font_montserrat_10, P.mut, "New password disconnects all guests - example");
+  lv_obj_t* f = label(scr, &lv_font_montserrat_10, P.mut, "New password disconnects all guests");
   lv_obj_align(f, LV_ALIGN_BOTTOM_MID, kRail / 2, -kPad + 2);
 }
 
@@ -1018,25 +1025,38 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
 }
 
 // ---- Screensaver ----
+constexpr int kClockPx = 150;
+constexpr int kClockY = -26;  // the font's line box has empty space above the digits
+
+const lv_font_t* clockFont() {
+  static const lv_font_t* f = nullptr;
+  static bool tried = false;
+  if (!tried) {
+    tried = true;
+    f = lv_tiny_ttf_create_data(kMontserratSemiBoldTtf, kMontserratSemiBoldTtfSize, kClockPx);
+  }
+  return f ? f : &lv_font_montserrat_48;
+}
+
 void buildSaver(lv_obj_t* scr) {
   fill(scr, lv_color_hex(0x0E0612));
   if (S.power == Power::Off) return;
   const model::Mood m = S.st->home.mood;
-  S.face = box(scr, 24, (kH - 164) / 2, 164, 164);
+  // Clock first: readable from across the room (user request; larger than the
+  // simulator's 82 px). TinyTTF draws Montserrat SemiBold at 150 px, so the
+  // digits stay sharp. Face, status and date sit in a row underneath.
+  S.clock = label(scr, clockFont(), lv_color_hex(0xF6EFF6), S.st->home.clock);
+  lv_obj_set_style_text_letter_space(S.clock, -4, 0);
+  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, kClockY);
+  S.face = box(scr, 22, 204, 88, 88);
   drawFace(S.face, m);
   S.shownMood = m;
   S.haveMood = true;
-  const int x = 24 + 176 + 12;
-  // Big clock: the 48 px font scaled 1.75x (~84 px, the simulator uses 82 px).
-  // LVGL has no larger built-in font; a generated digits-only font would be crisper.
-  S.clock = labelAt(scr, &lv_font_montserrat_48, lv_color_hex(0xF6EFF6), S.st->home.clock, x - 2, 58);
-  lv_obj_set_style_transform_pivot_x(S.clock, 0, 0);
-  lv_obj_set_style_transform_pivot_y(S.clock, 0, 0);
-  lv_obj_set_style_transform_scale(S.clock, 448, 0);  // 256 = 1.0x
-  labelAt(scr, &lv_font_montserrat_16, P.mut, S.st->dateText.c_str(), x + 2, 156, kW - x - 24);
+  const int x = 22 + 88 + 16;
+  labelAt(scr, &lv_font_montserrat_16, P.mut, S.st->dateText.c_str(), x + 2, 256, kW - x - 22);
   S.saverPill = plain(scr);
   lv_obj_set_size(S.saverPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_set_pos(S.saverPill, x, 188);
+  lv_obj_set_pos(S.saverPill, x, 212);
   fill(S.saverPill, moodColour(m), 46);
   lv_obj_set_style_radius(S.saverPill, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(S.saverPill, 14, 0);
@@ -1085,8 +1105,8 @@ void doRebuild() {
     case Page::Settings:
       if (S.sub == Sub::Speed) buildSpeed(scr);
       else if (S.sub == Sub::AboutRouter)
-        buildAbout(scr, S.st->aboutRouter, "From the router over TR-064 - example data", S.st->routerStale);
-      else if (S.sub == Sub::AboutScreen) buildAbout(scr, S.st->aboutScreen, "This screen - example data", false);
+        buildAbout(scr, S.st->aboutRouter, S.st->routerFoot.c_str(), S.st->routerStale);
+      else if (S.sub == Sub::AboutScreen) buildAbout(scr, S.st->aboutScreen, S.st->screenFoot.c_str(), false);
       else buildSettings(scr);
       break;
   }

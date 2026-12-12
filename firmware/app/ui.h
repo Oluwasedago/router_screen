@@ -26,10 +26,10 @@ struct HomeData {
 
 enum class DevIcon : uint8_t { Monitor, Tablet, Wifi, Drive, Loop, Bell, Tint, Plug };
 struct Device {
-  const char* name;
-  const char* conn;
+  std::string name;
+  std::string conn;
   DevIcon icon;
-  uint8_t signal;  // 0..3
+  uint8_t signal;  // 0..3, 0 = not known (no bars shown)
   bool away;
 };
 
@@ -49,7 +49,8 @@ struct State {
 
   bool guestOn = true;
   std::string guestSsid, guestPw;
-  int guestCount = 0;
+  int guestCount = -1;  // -1 not known
+  bool guestKnown = false;  // guest network state read from the router
   std::string lastReboot;
 
   // Settings (defaults from the simulator)
@@ -61,6 +62,9 @@ struct State {
   int lineDn = 100, lineUp = 40;  // router-reported line rate (Mbit/s)
 
   Rows aboutRouter, aboutScreen;
+  std::string routerFoot = "From the router over TR-064";
+  std::string screenFoot = "This screen";
+  std::string devicesNote;  // small note top right of Devices (one page)
   std::string dateText;
 };
 
@@ -71,7 +75,7 @@ struct Callbacks {
   void (*guestToggle)() = nullptr;
   void (*guestNewPassword)() = nullptr;
   void (*rerunChecks)() = nullptr;
-  void (*moodTap)() = nullptr;          // demo: tap the mood strip
+  void (*moodTap)() = nullptr;          // tap on the mood strip; default opens Diagnose
   void (*settingsChanged)() = nullptr;  // a setting in State changed
 };
 
