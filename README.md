@@ -16,7 +16,7 @@ The six moods: all good, a bit slow, no internet, weak Wi-Fi at the screen, rout
 
 ![Moods](media/moods.png)
 
-Video (36 s): [media/demo.mp4](media/demo.mp4). Screenshots and video are rendered from the real firmware UI code with made-up demo data (`tools/ui_render`).
+Video (36 s, original synthesised music): [media/demo.mp4](media/demo.mp4). Screenshots and video are rendered from the real firmware UI code with made-up demo data (`tools/ui_render`).
 
 ## What it does
 

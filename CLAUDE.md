@@ -36,7 +36,7 @@ Rules:
 ## Next work (in order)
 1. Real-router check: done (2026-12-04). Reboot takes ~72 s and shows HTTP 404 while booting. Still open: PPP or IP service on the final line.
 2. Board bring-up: done (2026-12-12). Still open: USB-C side (rotation 1 or 3), PCB revision, IMU interrupt, RTC battery, audio, idle current.
-3. LVGL UI: all pages run on the board. `tools/ui_render` renders them on the PC (also in CI). Next: an interactive PC simulator.
+3. LVGL UI: all pages run on the board. `tools/ui_render` renders them on the PC (also in CI); `tools/screen_shot.py` grabs the same frames from the board (verified 2026-12-13, identical apart from the clock). Next: an interactive PC simulator.
 4. Wi-Fi + live data: done and verified on the board (2026-12-12). What is in, and how it was checked:
    - Polls TR-064 every 2 s as `screen-user` (`app/net.cpp`, task on core 0). Speed from `X_AVM-DE_GetOnlineMonitor` (the 5690 Pro refreshes byte totals only every ~5 s); full scale is its usable max (`Newmax_ds/us`, 113/41), not Layer1 max (140).
    - Home is status-first (mood card) with log-scale speed bars. Long titles step down a font size.
