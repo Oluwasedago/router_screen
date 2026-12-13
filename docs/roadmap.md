@@ -71,6 +71,7 @@ Built for this FRITZ!Box only; support for other routers is left to forks.
 - [x] Firmware update over Wi-Fi with a progress screen (`tools/ota_upload.ps1 <ip>`, password in secrets.h; board 2026-12-13: 2.2 MB in 24 s, came up valid from the second slot). A new firmware is kept only after it reaches the router or runs 3 min, else the bootloader rolls back (rollback itself not yet forced). USB flashing still leaves the screen dark
 
 ### Phase 2: redesign (mockups approved 2026-12-13; left rail stays)
+- [x] Visual refresh from `docs/design/ui-refresh/` (2026-12-14): tokens light and dark, Inter and Lucide fonts, 56 px icon rail, new Home (mood card, four tiles, speed or What to do), Diagnose (five state cards), Devices (10 per page, blocked style), Actions, saver (always dark). Settings, Guest, About and History keep their layout in the new colours and fonts
 - [ ] Home: one status line, 30-min history behind the speed bars, peak tick, tappable pills and clock
 - [ ] Diagnose: a value under every step, a card for the worst step with last-good time, 24 h mini history, tap a step to test it
 - [ ] Network-plug icon for the line step

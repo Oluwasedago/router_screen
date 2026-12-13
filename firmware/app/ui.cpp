@@ -82,6 +82,9 @@ Pal P = dayPal();
 #define IC_ARROW_DOWN "\xEE\x81\x82"   // U+E042 arrow-down
 #define IC_ARROW_UP "\xEE\x81\x8A"     // U+E04A arrow-up
 #define IC_CHEVRON_R "\xEE\x81\xAF"    // U+E06F chevron-right
+#define IC_PRINTER "\xEE\x85\x81"      // U+E141 printer
+#define IC_BELL "\xEE\x81\x99"         // U+E059 bell
+#define IC_BAN "\xEE\x81\x91"          // U+E051 ban
 
 constexpr int kW = 480, kH = 320, kRail = 56, kTop = 36, kPad = 12;
 constexpr int kBodyX = kRail + kPad, kBodyW = kW - kRail - 2 * kPad;  // 68, 400
@@ -861,19 +864,21 @@ void refreshHome() {
 }
 
 // ---- Devices ----
-constexpr int kDevPerPage = 12;  // 2 columns x 6 rows (7 rows made the two text lines overlap)
+// Design: 10 per page in 2 columns (5 rows of 46 px), name and address, away
+// dimmed, a blocked device tinted red with a "ban" icon and the words.
+constexpr int kDevPerPage = 10;
 constexpr int kDevRows = kDevPerPage / 2;
 
 const char* devSymbol(DevIcon i) {
   switch (i) {
-    case DevIcon::Monitor: return LV_SYMBOL_IMAGE;
-    case DevIcon::Tablet: return LV_SYMBOL_CALL;
-    case DevIcon::Wifi: return LV_SYMBOL_WIFI;
-    case DevIcon::Drive: return LV_SYMBOL_DRIVE;
-    case DevIcon::Loop: return LV_SYMBOL_LOOP;
-    case DevIcon::Bell: return LV_SYMBOL_BELL;
-    case DevIcon::Tint: return LV_SYMBOL_TINT;
-    default: return LV_SYMBOL_CHARGE;
+    case DevIcon::Monitor: return IC_LAPTOP;
+    case DevIcon::Tablet: return IC_PHONE;
+    case DevIcon::Wifi: return IC_WIFI;
+    case DevIcon::Drive: return IC_PRINTER;
+    case DevIcon::Loop: return IC_GAMEPAD;
+    case DevIcon::Bell: return IC_BELL;
+    case DevIcon::Tint: return IC_BULB;
+    default: return IC_PLUG;
   }
 }
 
@@ -887,40 +892,37 @@ void buildDevices(lv_obj_t* scr) {
   const int pages = (static_cast<int>(all.size()) + kDevPerPage - 1) / kDevPerPage;
   if (S.devPage >= pages) S.devPage = 0;
 
-  char head[48];
-  if (S.st->routerStale) snprintf(head, sizeof head, "Stale list");
-  else snprintf(head, sizeof head, "%d online - %d away", online, static_cast<int>(all.size()) - online);
-  labelAt(scr, &inter_14, P.ink, head, kBodyX + 2, kTop + 1);
+  char head[64];
+  if (S.st->routerStale) snprintf(head, sizeof head, "Stale list (router not answering)");
+  else if (S.st->guestKnown && S.st->guestCount >= 0)
+    snprintf(head, sizeof head, "%d online \xC2\xB7 %d away \xC2\xB7 guest %d", online,
+             static_cast<int>(all.size()) - online, S.st->guestCount);
+  else snprintf(head, sizeof head, "%d online \xC2\xB7 %d away", online, static_cast<int>(all.size()) - online);
+  labelAt(scr, &inter_14, P.mut, head, kBodyX + 2, 10);
   if (pages > 1) {
     char pg[16];
-    snprintf(pg, sizeof pg, "%d / %d " LV_SYMBOL_RIGHT, S.devPage + 1, pages);
-    lv_obj_t* b = pill(scr, 70, 22, P.s1, P.pur, pg, &inter_12);
-    lv_obj_set_pos(b, kBodyX + kBodyW - 70, kTop - 2);
+    snprintf(pg, sizeof pg, "%d / %d  " LV_SYMBOL_RIGHT, S.devPage + 1, pages);
+    lv_obj_t* b = pill(scr, 76, 26, P.s2, P.ink, pg, &inter_12);
+    lv_obj_set_pos(b, kBodyX + kBodyW - 76, 6);
     onClick(b, [](lv_event_t*) {
       ++S.devPage;
       S.needRebuild = true;
     });
-  } else {
-    lv_obj_t* n = label(scr, &inter_12, P.mut, S.st->devicesNote.c_str());
-    lv_obj_align(n, LV_ALIGN_TOP_RIGHT, -kPad, kTop + 4);
   }
 
-  const int y0 = kTop + 23, gap = 4, colW = (kBodyW - 8) / 2;
-  const int rowH = (kBodyBottom - y0 - (kDevRows - 1) * gap) / kDevRows;
-  lv_obj_t* grid = box(scr, kBodyX, y0, kBodyW, kBodyBottom - y0);
+  constexpr int y0 = 36, gap = 6, rowH = 46;
+  const int colW = (kBodyW - 8) / 2;
+  lv_obj_t* grid = box(scr, kBodyX, y0, kBodyW, kDevRows * rowH + (kDevRows - 1) * gap);
   lv_obj_add_flag(grid, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
   if (S.st->routerStale) lv_obj_set_style_opa(grid, 102, 0);
   for (int i = 0; i < kDevPerPage; ++i) {
     const size_t idx = static_cast<size_t>(S.devPage * kDevPerPage + i);
     if (idx >= all.size()) break;
     const Device& d = *all[idx];
-    const int col = i / kDevRows, row = i % kDevRows;  // fill the left column first
+    const int col = i % 2, row = i / 2;  // reading order, two per row
     lv_obj_t* c = card(grid, col * (colW + 8), row * (rowH + gap), colW, rowH, 10);
-    if (d.away) lv_obj_set_style_opa(c, LV_OPA_50, 0);
-    if (d.blocked) {
-      lv_obj_set_style_border_color(c, P.bad, 0);
-      lv_obj_set_style_border_width(c, 2, 0);
-    }
+    if (d.blocked) tint(c, P.bad);
+    else if (d.away) lv_obj_set_style_opa(c, 128, 0);
     onClick(c, [](lv_event_t* e) {
       const size_t i = static_cast<size_t>(fromUser(e));
       if (i >= S.st->devices.size()) return;
@@ -928,20 +930,19 @@ void buildDevices(lv_obj_t* scr) {
       S.selIp = S.st->devices[i].ip;
       go(Page::Devices, Sub::Device);
     }, asUser(static_cast<int>(all[idx] - S.st->devices.data())));
-    lv_obj_t* ic = box(c, 8, (rowH - 24) / 2, 24, 24);
-    fill(ic, P.track, LV_OPA_50);
+    lv_obj_t* ic = box(c, 8, (rowH - 2 - 30) / 2, 30, 30);
+    fill(ic, d.blocked ? P.bad : P.s2, d.blocked ? 40 : LV_OPA_COVER);
     lv_obj_set_style_radius(ic, 8, 0);
-    if (d.icon == DevIcon::Monitor) screenIcon(ic, 14, P.pur);
-    else lv_obj_center(label(ic, &inter_12, P.pur, devSymbol(d.icon)));
-    const int ty = (rowH - 32) / 2;  // name (15 px) + gap + detail (12 px), centred
-    labelAt(c, &inter_12, P.ink, d.name.c_str(), 40, ty, colW - 40 - 26);
-    if (d.blocked) labelAt(c, &inter_12, P.bad, "internet blocked", 40, ty + 18, colW - 40 - 26);
-    else labelAt(c, &inter_12, P.mut, d.away ? "away" : d.conn.c_str(), 40, ty + 18, colW - 40 - 26);
-    if (!d.away && d.signal > 0) {
+    lv_obj_center(label(ic, &lucide_16, d.blocked ? P.bad : P.ink, d.blocked ? IC_BAN : devSymbol(d.icon)));
+    const int tw = colW - 46 - 30;
+    labelAt(c, &inter_14sb, P.ink, d.name.c_str(), 46, 4, tw);
+    const char* sub = d.blocked ? "internet blocked" : d.away ? "away" : !d.ip.empty() ? d.ip.c_str() : d.conn.c_str();
+    labelAt(c, &inter_12, d.blocked ? P.bad : P.mut, sub, 46, 23, tw);
+    if (!d.away && !d.blocked && d.signal > 0) {
       for (int b = 0; b < 3; ++b) {
-        const int bh = 4 + 4 * b;
-        lv_obj_t* bar = box(c, colW - 8 - 13 + b * 5, rowH / 2 + 6 - bh, 3, bh);
-        fill(bar, b < d.signal ? P.pur : P.track);
+        const int bh = 5 + 4 * b;
+        lv_obj_t* bar = box(c, colW - 12 - 15 + b * 5, rowH / 2 + 6 - bh, 3, bh);
+        fill(bar, b < d.signal ? P.ink : P.track);
         lv_obj_set_style_radius(bar, 1, 0);
       }
     }
@@ -965,8 +966,7 @@ void buildDevice(lv_obj_t* scr) {
   lv_obj_t* ic = box(c, 16, 16, 44, 44);
   fill(ic, P.track, LV_OPA_50);
   lv_obj_set_style_radius(ic, 12, 0);
-  if (d->icon == DevIcon::Monitor) screenIcon(ic, 26, P.pur);
-  else lv_obj_center(label(ic, &inter_18b, P.pur, devSymbol(d->icon)));
+  lv_obj_center(label(ic, &lucide_22, d->blocked ? P.bad : P.ink, d->blocked ? IC_BAN : devSymbol(d->icon)));
   labelAt(c, &inter_18b, P.ink, d->name.c_str(), 74, 16, kBodyW - 74 - 14);
   std::string state = d->blocked ? "Internet blocked" : d->away ? "Not connected right now" : "Online";
   labelAt(c, &inter_14, d->blocked ? P.bad : d->away ? P.mut : P.ok, state.c_str(), 74, 44, kBodyW - 88);
@@ -1003,83 +1003,75 @@ void buildDevice(lv_obj_t* scr) {
 }
 
 // ---- Diagnose ----
+// Design: the verdict on top, the chain as five cards (icon, name, value and
+// a word: ok / poor / fail / ?), then History, Log and Run again.
 void buildDiagnose(lv_obj_t* scr) {
-  lv_obj_t* v = card(scr, kBodyX, kTop, kBodyW, LV_SIZE_CONTENT, 12);
-  lv_obj_set_style_border_side(v, LV_BORDER_SIDE_LEFT, 0);
-  lv_obj_set_style_border_width(v, 5, 0);
-  lv_obj_set_style_border_color(v, moodColour(S.st->home.mood), 0);
-  lv_obj_set_style_pad_hor(v, 12, 0);
-  lv_obj_set_style_pad_ver(v, 9, 0);
-  lv_obj_t* vt = label(v, &inter_14, P.ink, S.st->verdict.c_str());
-  lv_obj_set_width(vt, kBodyW - 5 - 24);
+  const HomeData& h = S.st->home;
+  lv_obj_t* v = card(scr, kBodyX, 10, kBodyW, LV_SIZE_CONTENT);
+  lv_obj_set_style_pad_hor(v, 14, 0);
+  lv_obj_set_style_pad_ver(v, 10, 0);
+  lv_obj_set_flex_flow(v, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(v, 2, 0);
+  const bool fault = h.mood == model::Mood::Worried || h.mood == model::Mood::Down;
+  if (fault) tint(v, moodColour(h.mood));
+  label(v, &inter_18b, P.ink, h.title.empty() ? moodTitle(h.mood) : h.title.c_str());
+  lv_obj_t* vt = label(v, &inter_14, P.mut, S.st->verdict.c_str());
+  lv_obj_set_width(vt, kBodyW - 30);
   lv_label_set_long_mode(vt, LV_LABEL_LONG_WRAP);
   lv_obj_update_layout(v);
-  const int vEnd = kTop + lv_obj_get_height(v);
+  const int vEnd = 10 + lv_obj_get_height(v);
 
-  const int footY = kBodyBottom - 30;
-  const int cy = (vEnd + footY) / 2 - 14;
-  static const char* const names[5] = {"This screen", "Router", "Line", "Internet", "DNS"};
-  static const char* const icons[5] = {LV_SYMBOL_IMAGE, LV_SYMBOL_WIFI, LV_SYMBOL_SHUFFLE, LV_SYMBOL_GPS,
-                                       LV_SYMBOL_DRIVE};
-  auto cxOf = [](int i) { return kBodyX + kBodyW * (2 * i + 1) / 10; };
-  for (int i = 0; i < 4; ++i) {  // connectors behind the nodes
-    lv_obj_t* l = box(scr, cxOf(i) + 27, cy - 2, cxOf(i + 1) - cxOf(i) - 54, 4);
-    fill(l, S.st->check[i] == model::Check::Ok ? P.ok : P.track);
-    lv_obj_set_style_radius(l, 2, 0);
-  }
+  static const char* const names[5] = {"Screen", "Router", "Line", "Internet", "DNS"};
+  static const char* const icons[5] = {IC_MONITOR, IC_ROUTER, IC_PLUG, IC_GLOBE, IC_SERVER};
+  constexpr int gap = 6, nodeH = 116, btnH = 54;
+  const int nodeW = (kBodyW - 4 * gap) / 5;
+  const int btnY = kBodyBottom - btnH;
+  const int ny = vEnd + (btnY - vEnd - nodeH) / 2;
   for (int i = 0; i < 5; ++i) {
     const model::Check c = S.st->check[i];
-    lv_color_t nb = P.track, nf = P.mut, bc = P.track;
-    const char* badge = nullptr;
+    lv_color_t col = P.ok;
+    const char* word = "ok";
     switch (c) {
-      case model::Check::Ok: nb = P.pur; nf = P.onpur; bc = P.ok; badge = LV_SYMBOL_OK; break;
-      case model::Check::Warn: nb = P.warn; nf = lv_color_hex(0x3C1E3B); bc = P.warn; badge = "!"; break;
-      case model::Check::Bad: nb = P.bad; nf = lv_color_white(); bc = P.bad; badge = LV_SYMBOL_CLOSE; break;
-      default: break;
+      case model::Check::Ok: break;
+      case model::Check::Warn: col = P.warn; word = "poor"; break;
+      case model::Check::Bad: col = P.bad; word = "fail"; break;
+      default: col = P.mut; word = "?"; break;
     }
-    const int cx = cxOf(i);
-    lv_obj_t* n = box(scr, cx - 25, cy - 25, 50, 50);
-    fill(n, nb);
-    lv_obj_set_style_radius(n, LV_RADIUS_CIRCLE, 0);
-    if (i == 0) screenIcon(n, 24, nf);
-    else lv_obj_center(label(n, &inter_18b, nf, icons[i]));
-    if (badge) {
-      lv_obj_t* b = box(scr, cx + 10, cy - 30, 20, 20);
-      fill(b, bc);
-      lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-      lv_obj_set_style_border_color(b, P.bg, 0);
-      lv_obj_set_style_border_width(b, 2, 0);
-      lv_obj_center(label(b, &inter_12, lv_color_white(), badge));
-    }
-    lv_obj_t* nm = label(scr, &inter_12, P.ink, names[i]);
-    lv_obj_set_width(nm, kBodyW / 5);
-    lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(nm, cx - kBodyW / 10, cy + 31);
-    lv_obj_t* tx = label(scr, &inter_12, P.mut, S.st->checkText[i].c_str());
-    lv_obj_set_width(tx, kBodyW / 5);
+    lv_obj_t* n = card(scr, kBodyX + i * (nodeW + gap), ny, nodeW, nodeH, 10);
+    if (c == model::Check::Bad || c == model::Check::Warn) tint(n, col);
+    if (c == model::Check::Unknown) lv_obj_set_style_opa(n, 150, 0);
+    lv_obj_t* ic = label(n, &lucide_22, c == model::Check::Ok ? P.ink : col, icons[i]);
+    lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 10);
+    lv_obj_t* nm = label(n, &inter_14sb, P.ink, names[i]);
+    lv_obj_align(nm, LV_ALIGN_TOP_MID, 0, 40);
+    lv_obj_t* tx = label(n, &inter_12, P.mut, S.st->checkText[i].c_str());
+    lv_obj_set_width(tx, nodeW - 8);
     lv_obj_set_style_text_align(tx, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(tx, cx - kBodyW / 10, cy + 47);
+    lv_label_set_long_mode(tx, LV_LABEL_LONG_DOT);
+    lv_obj_align(tx, LV_ALIGN_TOP_MID, 0, 60);
+    lv_obj_t* p = pill(n, 44, 22, col, col, word, &inter_12);
+    lv_obj_set_style_bg_opa(p, P.dark ? 46 : 36, 0);
+    lv_obj_remove_flag(p, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(p, LV_ALIGN_BOTTOM_MID, 0, -8);
   }
 
+  // History, Log, Run again
+  const int bw = (kBodyW - 2 * 8) / 3;
+  auto btn = [&](int i, const char* title, const char* sub, bool strong) {
+    lv_obj_t* b = card(scr, kBodyX + i * (bw + 8), btnY, bw, btnH, 10);
+    if (strong) {
+      fill(b, P.pur);
+      lv_obj_set_style_border_width(b, 0, 0);
+    }
+    labelAt(b, &inter_14sb, strong ? P.onpur : P.ink, title, 12, 7);
+    labelAt(b, &inter_12, strong ? P.onpur : P.mut, sub, 12, 27, bw - 24);
+    return b;
+  };
+  onClick(btn(0, "History", "30 min - 7 days", false), [](lv_event_t*) { go(Page::Diagnose, Sub::History); });
   char lb[24];
-  snprintf(lb, sizeof lb, LV_SYMBOL_LIST "  Log (%d)", static_cast<int>(S.st->logRows.size()));
-  lv_obj_t* lg = pill(scr, 96, 30, P.s1, P.pur, lb);
-  lv_obj_set_style_border_color(lg, P.line, 0);
-  lv_obj_set_style_border_width(lg, 1, 0);
-  lv_obj_set_pos(lg, kBodyX + kBodyW - 118 - 8 - 96, footY);
-  onClick(lg, [](lv_event_t*) { go(Page::Diagnose, Sub::Log); });
-  lv_obj_t* hi = pill(scr, 92, 30, P.s1, P.pur, LV_SYMBOL_BARS "  History");
-  lv_obj_set_style_border_color(hi, P.line, 0);
-  lv_obj_set_style_border_width(hi, 1, 0);
-  lv_obj_set_pos(hi, kBodyX + kBodyW - 118 - 8 - 96 - 8 - 92, footY);
-  onClick(hi, [](lv_event_t*) { go(Page::Diagnose, Sub::History); });
-  // "checked 4 s ago" fits in what is left of the row
-  lv_obj_t* ck = labelAt(scr, &inter_12, P.mut, S.st->checkedAt.c_str(), kBodyX + 2, footY + 2,
-                         kBodyW - 118 - 96 - 92 - 24 - 4);
-  lv_label_set_long_mode(ck, LV_LABEL_LONG_WRAP);
-  lv_obj_t* run = pill(scr, 118, 30, P.acc, lv_color_white(), LV_SYMBOL_REFRESH "  Run again");
-  lv_obj_set_pos(run, kBodyX + kBodyW - 118, footY);
-  onClick(run, [](lv_event_t*) {
+  snprintf(lb, sizeof lb, "%d events", static_cast<int>(S.st->logRows.size()));
+  onClick(btn(1, "Log", lb, false), [](lv_event_t*) { go(Page::Diagnose, Sub::Log); });
+  onClick(btn(2, "Run again", S.st->checkedAt.c_str(), true), [](lv_event_t*) {
     if (S.cb.rerunChecks) S.cb.rerunChecks();
   });
 }
@@ -1130,14 +1122,14 @@ void buildHistory(lv_obj_t* scr) {
   snprintf(t, sizeof t, "%d ms", pTop);
   lv_obj_t* pc = histChart(scr, kTop + 2, 104, "PING", t);
   snprintf(t, sizeof t, "%d Mbit/s", rTop);
-  lv_obj_t* rc = histChart(scr, kTop + 2 + 104 + 18, 104, "TRAFFIC  (orange down, purple up)", t);
+  lv_obj_t* rc = histChart(scr, kTop + 2 + 104 + 18, 104, "TRAFFIC  (orange down, grey up)", t);
   lv_chart_set_point_count(pc, n ? n : 1);
   lv_chart_set_point_count(rc, n ? n : 1);
   lv_chart_set_range(pc, LV_CHART_AXIS_PRIMARY_Y, 0, pTop);
   lv_chart_set_range(rc, LV_CHART_AXIS_PRIMARY_Y, 0, rTop * 10);
   lv_chart_series_t* ps = lv_chart_add_series(pc, P.info, LV_CHART_AXIS_PRIMARY_Y);
   lv_chart_series_t* ds = lv_chart_add_series(rc, P.acc, LV_CHART_AXIS_PRIMARY_Y);
-  lv_chart_series_t* us = lv_chart_add_series(rc, P.dark ? P.railink : P.pur, LV_CHART_AXIS_PRIMARY_Y);
+  lv_chart_series_t* us = lv_chart_add_series(rc, P.mut, LV_CHART_AXIS_PRIMARY_Y);
   for (int i = 0; i < n; ++i) {
     const model::HistPoint& p = h[i];
     lv_chart_set_value_by_id(pc, ps, i, p.empty() || p.pingMs < 0 ? LV_CHART_POINT_NONE : std::min<int>(p.pingMs, pTop));
@@ -1232,34 +1224,32 @@ bool splitsAWord(const char* text, const lv_font_t* f, int width) {
   }
 }
 
-lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, const char* small, int kind, int wifi = -1) {
-  const int w = (kBodyW - 30) / 4, h = kBodyBottom - kTop - 22;
-  lv_obj_t* c = card(scr, kBodyX + i * (w + 10), kTop, w, h);
-  lv_color_t fg = P.ink, ic = P.acc, sm = P.mut;
-  if (kind == 1) {  // primary
-    fill(c, P.acc);
-    fg = ic = lv_color_white();
-    sm = lv_color_hex(0xFFE4CF);
-  } else if (kind == 2) {  // secondary
-    fill(c, P.pur);
-    fg = ic = sm = P.onpur;
-  }
-  lv_obj_t* col = plain(c);
-  lv_obj_set_size(col, w - 8, LV_SIZE_CONTENT);
-  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_row(col, 6, 0);
-  lv_obj_center(col);
-  if (wifi >= 0) wifiBadge(col, 46, wifi == 1);
-  else label(col, &inter_26b, ic, icon);
-  // One size down rather than splitting a word ("Screensav|er", "Wi-|Fi").
-  const lv_font_t* nf = splitsAWord(name, &inter_14, w - 8) ? &inter_12 : &inter_14;
-  lv_obj_t* n = label(col, nf, fg, name);
-  lv_obj_set_width(n, w - 8);
+// Action card (design tokens): an icon on a tinted square, the name, one small
+// line. tone: 0 accent, 1 ok, 2 muted, 3 danger (Reboot: tinted red card).
+lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, const char* small, int tone) {
+  constexpr int y = 10;
+  const int w = (kBodyW - 3 * 8) / 4, h = kBodyBottom - y - 26;
+  lv_obj_t* c = card(scr, kBodyX + i * (w + 8), y, w, h);
+  const lv_color_t col = tone == 0 ? P.acc : tone == 1 ? P.ok : tone == 2 ? P.mut : P.bad;
+  if (tone == 3) tint(c, P.bad);
+  lv_obj_t* col_ = plain(c);
+  lv_obj_set_size(col_, w - 10, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(col_, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(col_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(col_, 8, 0);
+  lv_obj_center(col_);
+  lv_obj_t* pad = plain(col_);
+  lv_obj_set_size(pad, 52, 52);
+  fill(pad, col, P.dark ? 46 : 36);
+  lv_obj_set_style_radius(pad, 14, 0);
+  lv_obj_center(label(pad, &lucide_22, col, icon));
+  // One size down rather than splitting a word ("Screensav|er").
+  const lv_font_t* nf = splitsAWord(name, &inter_14sb, w - 10) ? &inter_12 : &inter_14sb;
+  lv_obj_t* n = label(col_, nf, P.ink, name);
+  lv_obj_set_width(n, w - 10);
   lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_t* s = label(col, &inter_12, sm, small);
-  if (kind == 2) lv_obj_set_style_text_opa(s, 191, 0);
-  lv_obj_set_width(s, w - 8);
+  lv_obj_t* s = label(col_, &inter_12, tone == 1 ? P.ok : tone == 3 ? P.bad : P.mut, small);
+  lv_obj_set_width(s, w - 10);
   lv_obj_set_style_text_align(s, LV_TEXT_ALIGN_CENTER, 0);
   return c;
 }
@@ -1267,12 +1257,26 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
 void buildActions(lv_obj_t* scr) {
   // Order: Reconnect, Guest Wi-Fi, Screensaver, Reboot router (the biggest step last, user 2026-12-13).
   // Reconnect drops everyone's internet for a few seconds: hold to confirm.
-  lv_obj_t* a = actionCard(scr, 0, LV_SYMBOL_REFRESH, "Reconnect", "hold to re-dial", 1);
+  lv_obj_t* a = actionCard(scr, 0, IC_REFRESH, "Reconnect", "hold to re-dial", 0);
   makeHold(a, [] {
     if (S.cb.reconnect) S.cb.reconnect();
   });
+  char gs[32];
+  if (!S.st->guestKnown) snprintf(gs, sizeof gs, "not read yet");
+  else if (!S.st->guestOn) snprintf(gs, sizeof gs, "off");
+  else if (S.st->guestCount >= 0) snprintf(gs, sizeof gs, "on \xC2\xB7 %d connected", S.st->guestCount);
+  else snprintf(gs, sizeof gs, "on");
+  const bool gOn = S.st->guestKnown && S.st->guestOn;
+  lv_obj_t* g = actionCard(scr, 1, gOn ? IC_WIFI : IC_WIFI_OFF, "Guest Wi-Fi", gs, gOn ? 1 : 2);
+  onClick(g, [](lv_event_t*) { go(Page::Actions, Sub::Guest); });
+  lv_obj_t* s = actionCard(scr, 2, IC_EYE_OFF, "Screensaver", "show now", 2);
+  onClick(s, [](lv_event_t*) {
+    S.forcedSaver = true;
+    S.power = Power::Saver;
+    S.needRebuild = true;
+  });
   const bool pinSet = !S.st->rebootPin.empty();
-  lv_obj_t* b = actionCard(scr, 3, LV_SYMBOL_POWER, "Reboot router", pinSet ? "needs PIN" : "PIN not set", 2);
+  lv_obj_t* b = actionCard(scr, 3, IC_POWER, "Reboot router", pinSet ? "needs PIN" : "PIN not set", 3);
   onClick(b, [](lv_event_t*) {
     if (S.st->rebootPin.empty()) toast("Set REBOOT_PIN in secrets.h to allow reboots");
     else {
@@ -1280,24 +1284,9 @@ void buildActions(lv_obj_t* scr) {
       go(Page::Actions, Sub::Pin);
     }
   });
-  char gs[32];
-  if (!S.st->guestKnown) snprintf(gs, sizeof gs, "not read yet");
-  else if (!S.st->guestOn) snprintf(gs, sizeof gs, "off");
-  else if (S.st->guestCount >= 0) snprintf(gs, sizeof gs, "on - %d connected", S.st->guestCount);
-  else snprintf(gs, sizeof gs, "on");
-  const bool guestOff = S.st->guestKnown && !S.st->guestOn;
-  lv_obj_t* g = actionCard(scr, 1, LV_SYMBOL_WIFI, "Guest Wi-Fi", gs, 0, S.st->guestKnown ? (guestOff ? 0 : 1) : -1);
-  onClick(g, [](lv_event_t*) { go(Page::Actions, Sub::Guest); });
-  lv_obj_t* s = actionCard(scr, 2, LV_SYMBOL_EYE_CLOSE, "Screensaver", "show now", 0);
-  onClick(s, [](lv_event_t*) {
-    S.forcedSaver = true;
-    S.power = Power::Saver;
-    S.needRebuild = true;
-  });
   lv_obj_t* f = label(scr, &inter_12, P.mut, S.st->lastReboot.c_str());
-  lv_obj_align(f, LV_ALIGN_BOTTOM_MID, kRail / 2, -kPad);
+  lv_obj_align(f, LV_ALIGN_BOTTOM_MID, kRail / 2, -10);
 }
-
 // ---- Reboot PIN pad ----
 // The PIN comes from secrets.h (REBOOT_PIN). Three wrong tries lock the pad,
 // 60 s at first and doubling after each further miss.
@@ -1911,7 +1900,10 @@ void doRebuild() {
       break;
   }
   buildRail(scr);
-  if (S.page != Page::Home) buildTop(scr);  // Home has its clock in the mood card
+  // Home, Devices, Diagnose and Actions have no top bar (design): the rail says where you are.
+  const bool noTop = S.sub == Sub::None && (S.page == Page::Home || S.page == Page::Devices || S.page == Page::Diagnose ||
+                                                     S.page == Page::Actions);
+  if (!noTop) buildTop(scr);
   refresh();
 }
 
@@ -1965,6 +1957,8 @@ bool showPage(const char* n) {
     return true;
   }
   updateScreen(-1, nullptr);
+  S.devPage = !strcmp(n, "devices2") ? 1 : 0;  // devices2: the second page of the list (renders)
+  if (S.devPage) n = "devices";
   if (!strncmp(n, "history", 7)) {  // history, history24h, history7d
     S.st->histRange = !strcmp(n, "history24h") ? 1 : !strcmp(n, "history7d") ? 2 : 0;
     n = "history";
