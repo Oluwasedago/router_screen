@@ -6,7 +6,8 @@ First render the frames (demo data only):
       reboot:home:m5 nointernet:diagnose:diag happy:devices:devices \
       happy:guest:guest happy:log:log happy:saver:saver
 Then:
-  python tools/ui_render/make_video.py <frames> <out.mp4>
+  python tools/ui_render/make_video.py <frames> <silent.mp4>
+  python tools/ui_render/make_soundtrack.py <silent.mp4> <out.mp4>   # adds music
 
 Needs Pillow and imageio-ffmpeg (pip). Fonts: Segoe UI (Windows) or DejaVu Sans.
 """
