@@ -256,8 +256,13 @@ void checksTask(void*) {
         ping = pingRound("8.8.8.8", b);
         got = b;
       }
+      int lost = 0, sent = 0;
       if (hopClean || !routerPings)
-        for (int i = 0; i < 3; ++i) inet.add(got[i]);
+        for (int i = 0; i < 3; ++i) {
+          inet.add(got[i]);
+          ++sent;
+          lost += got[i] < 0;
+        }
       bool viaTcp = false;
       if (ping < 0) {
         const int t = tcpReachMs(IPAddress(1, 1, 1, 1));
@@ -288,6 +293,8 @@ void checksTask(void*) {
         s.routerPingMs = routerMs;
         s.routerLossPct = hop.enough() ? hop.lossPct() : -1;
         s.rounds = rounds;
+        s.roundLost = lost;
+        s.roundSent = sent;
         s.checksAtMs = millis();
       });
     }

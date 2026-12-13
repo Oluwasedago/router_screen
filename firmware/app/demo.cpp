@@ -16,7 +16,60 @@ int sceneFor(const char* name) {
   return -1;
 }
 
+// A week of made-up history, built once: ping 8-10 ms with an evening rise,
+// traffic peaking in the evenings, one 6-minute line drop yesterday evening
+// (matches the demo log) and a slow spell. Ends at the demo clock, 14:32.
+void fillHistory(ui::State& st) {
+  static model::History* h = nullptr;
+  constexpr uint32_t kEnd = 1797172320;  // Sun 13 Dec 2026 14:32 local time (UTC+1)
+  if (!h) {
+    h = new model::History();
+    uint32_t seed = 12345;
+    auto rnd = [&seed]() {
+      seed = seed * 1103515245u + 12345u;
+      return static_cast<int>((seed >> 16) & 0x7FFF);
+    };
+    for (uint32_t t = kEnd - 7 * 86400; t <= kEnd; t += 10) {
+      const int hour = static_cast<int>(((t + 3600) % 86400) / 3600);
+      const bool evening = hour >= 18 && hour <= 22;
+      model::HistSample s;
+      s.sent = 3;
+      s.pingMs = 8 + rnd() % 3 + (evening ? 4 + rnd() % 4 : 0);
+      s.downMbps = (evening ? 8 + rnd() % 40 : hour < 7 ? 0.2 : 1 + rnd() % 8) * (rnd() % 20 == 0 ? 2.5 : 1);
+      s.upMbps = s.downMbps / 9 + 0.1;
+      s.state = model::HsOk;
+      if (t >= kEnd - 70800 && t < kEnd - 70428) {  // Sat 18:54, 6 min 12 s
+        s.pingMs = -1;
+        s.lost = 3;
+        s.state = model::HsNoInternet;
+        s.downMbps = s.upMbps = 0;
+      } else if (t >= kEnd - 2 * 86400 + 30000 && t < kEnd - 2 * 86400 + 31800) {
+        s.pingMs = 75 + rnd() % 40;  // a slow half hour on Friday
+        s.state = model::HsMeh;
+      }
+      h->add(s, t);
+    }
+  }
+  const model::History::Range rs[3] = {model::History::Range::Min30, model::History::Range::Day,
+                                       model::History::Range::Week};
+  const int ns[3] = {model::History::kFineN, model::History::kMidN, model::History::kHourN};
+  // Allocated on first use: a static array would sit in the board's internal
+  // RAM (12 KB) even when demo mode never runs.
+  using Slots = model::HistPoint[model::History::kMidN];
+  static Slots* slots = nullptr;
+  if (!slots) slots = new Slots[3];
+  for (int i = 0; i < 3; ++i) {
+    h->series(rs[i], kEnd, slots[i], ns[i]);
+    st.hist[i] = slots[i];
+    st.histN[i] = ns[i];
+    char b[80];
+    model::History::describe(model::History::summarize(slots[i], ns[i]), b, sizeof b);
+    st.histSummary[i] = b;
+  }
+}
+
 void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_tgtUp) {
+  fillHistory(g_st);
   using model::Check;
   using model::Mood;
   ui::HomeData& h = g_st.home;

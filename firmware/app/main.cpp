@@ -22,6 +22,7 @@
 #include "net.h"
 #include "config.h"
 #include "eventlog.h"
+#include "histstore.h"
 #include "settings.h"
 #include "status.h"
 #include "ui.h"
@@ -111,6 +112,8 @@ void runCommand(const std::string& c) {
     Serial.printf("demo %s\n", demo::kScenes[scene]);
   } else if (c.rfind("page ", 0) == 0) {
     Serial.println(ui::showPage(c.c_str() + 5) ? "page ok" : "page unknown");
+  } else if (c == "histsave") {  // save the history file now (test; it saves hourly anyway)
+    histstore::flush();
   } else if (c == "shot") {
     sendShot();
   }
@@ -179,8 +182,13 @@ void pollButton(uint32_t now) {
     if (stage == 0) {
       ui::buttonPress();
     } else {
-      if (stage == 2) settings::factoryReset();
-      else evlog::flush();  // keep the latest log entries
+      if (stage == 2) {
+        settings::factoryReset();
+        histstore::erase();
+      } else {
+        evlog::flush();  // keep the latest log entries and history
+        histstore::flush();
+      }
       Serial.println(stage == 2 ? "button: factory reset, restarting" : "button: restarting");
       Serial.flush();
       delay(200);
@@ -255,6 +263,7 @@ void setup() {
   status::begin(&g_st);
   settings::load(g_st);
   evlog::begin();
+  histstore::begin();
   const char* why = "";
   const model::RestartKind rk = restartKind(esp_reset_reason(), why);
   evlog::instant(evlog::Type::ScreenRestart, static_cast<uint8_t>(rk));
@@ -279,6 +288,7 @@ void setup() {
     }
     if (!cooled(last, 120000, "rebooting")) return;
     evlog::flush();
+    histstore::flush();
     net::request(net::Action::Reboot);
     ui::toast("Sending reboot to the router...");
   };

@@ -7,6 +7,7 @@
 
 #include <lvgl.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -46,7 +47,7 @@ constexpr int kGaugeH = 200, kStripH = 62, kGap = 8;
 constexpr int kCardW = (kBodyW - 10) / 2;  // 191
 
 enum class Page { Home, Devices, Diagnose, Actions, Settings };
-enum class Sub { None, Guest, Speed, AboutRouter, AboutScreen, Pin, Log, Device };
+enum class Sub { None, Guest, Speed, AboutRouter, AboutScreen, Pin, Log, Device, History };
 
 constexpr int kMinBrightness = 10;  // percent; lower and the screen can't be read to fix it
 
@@ -548,6 +549,7 @@ const char* subTitle() {
       return S.pinFor == decltype(S.pinFor)::Reboot ? "Reboot router" : S.pinBlock ? "Block device" : "Allow device";
     case Sub::Device: return "Device";
     case Sub::Log: return "Outage log";
+    case Sub::History: return "History";
     default: return kPages[static_cast<int>(S.page)];
   }
 }
@@ -566,6 +568,25 @@ void buildTop(lv_obj_t* scr) {
     });
   }
   label(top, &lv_font_montserrat_18, P.ink, subTitle());
+  if (S.sub == Sub::History) {  // range tabs in the top bar
+    lv_obj_t* sp = plain(top);
+    lv_obj_set_height(sp, 1);
+    lv_obj_set_flex_grow(sp, 1);
+    static const char* const kTabs[3] = {"30 min", "24 h", "7 days"};
+    for (int i = 0; i < 3; ++i) {
+      const bool on = S.st->histRange == i;
+      lv_obj_t* t = pill(top, 64, 26, on ? P.pur : P.s1, on ? P.onpur : P.pur, kTabs[i], &lv_font_montserrat_12);
+      if (!on) {
+        lv_obj_set_style_border_color(t, P.line, 0);
+        lv_obj_set_style_border_width(t, 1, 0);
+      }
+      onClick(t, [](lv_event_t* e) {
+        S.st->histRange = fromUser(e);
+        S.needRebuild = true;
+      }, asUser(i));
+    }
+    return;
+  }
   lv_obj_t* mid = plain(top);
   lv_obj_set_height(mid, LV_SIZE_CONTENT);
   lv_obj_set_flex_grow(mid, 1);
@@ -881,19 +902,113 @@ void buildDiagnose(lv_obj_t* scr) {
     lv_obj_set_pos(tx, cx - kBodyW / 10, cy + 47);
   }
 
-  labelAt(scr, &lv_font_montserrat_10, P.mut, S.st->checkedAt.c_str(), kBodyX + 2, footY + 9);
   char lb[24];
   snprintf(lb, sizeof lb, LV_SYMBOL_LIST "  Log (%d)", static_cast<int>(S.st->logRows.size()));
-  lv_obj_t* lg = pill(scr, 104, 30, P.s1, P.pur, lb);
+  lv_obj_t* lg = pill(scr, 96, 30, P.s1, P.pur, lb);
   lv_obj_set_style_border_color(lg, P.line, 0);
   lv_obj_set_style_border_width(lg, 1, 0);
-  lv_obj_set_pos(lg, kBodyX + kBodyW - 118 - 10 - 104, footY);
+  lv_obj_set_pos(lg, kBodyX + kBodyW - 118 - 8 - 96, footY);
   onClick(lg, [](lv_event_t*) { go(Page::Diagnose, Sub::Log); });
+  lv_obj_t* hi = pill(scr, 92, 30, P.s1, P.pur, LV_SYMBOL_BARS "  History");
+  lv_obj_set_style_border_color(hi, P.line, 0);
+  lv_obj_set_style_border_width(hi, 1, 0);
+  lv_obj_set_pos(hi, kBodyX + kBodyW - 118 - 8 - 96 - 8 - 92, footY);
+  onClick(hi, [](lv_event_t*) { go(Page::Diagnose, Sub::History); });
+  // "checked 4 s ago" fits in what is left of the row
+  lv_obj_t* ck = labelAt(scr, &lv_font_montserrat_10, P.mut, S.st->checkedAt.c_str(), kBodyX + 2, footY + 2,
+                         kBodyW - 118 - 96 - 92 - 24 - 4);
+  lv_label_set_long_mode(ck, LV_LABEL_LONG_WRAP);
   lv_obj_t* run = pill(scr, 118, 30, P.acc, lv_color_white(), LV_SYMBOL_REFRESH "  Run again");
   lv_obj_set_pos(run, kBodyX + kBodyW - 118, footY);
   onClick(run, [](lv_event_t*) {
     if (S.cb.rerunChecks) S.cb.rerunChecks();
   });
+}
+
+// ---- History (Diagnose > History) ----
+// Ping on top, a strip of the worst state per slot, traffic below. Slots come
+// ready from model::History::series (oldest first, empty = no data).
+int niceCeil(int v, int floor) {
+  static const int k[] = {10, 20, 30, 50, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000};
+  for (int x : k)
+    if (x >= v && x >= floor) return x;
+  return v;
+}
+
+lv_obj_t* histChart(lv_obj_t* scr, int y, int h, const char* title, const char* yMaxText) {
+  lv_obj_t* c = card(scr, kBodyX, y, kBodyW, h, 10);
+  labelAt(c, &lv_font_montserrat_10, P.mut, title, 10, 4);
+  lv_obj_t* m = label(c, &lv_font_montserrat_10, P.mut, yMaxText);
+  lv_obj_align(m, LV_ALIGN_TOP_RIGHT, -10, 4);
+  lv_obj_t* ch = lv_chart_create(c);
+  lv_obj_remove_style_all(ch);
+  lv_obj_set_pos(ch, 8, 20);
+  lv_obj_set_size(ch, kBodyW - 16, h - 26);
+  lv_chart_set_type(ch, LV_CHART_TYPE_LINE);
+  lv_chart_set_div_line_count(ch, 3, 0);
+  lv_obj_set_style_line_color(ch, P.line, LV_PART_MAIN);
+  lv_obj_set_style_line_width(ch, 1, LV_PART_MAIN);
+  lv_obj_set_style_line_width(ch, 2, LV_PART_ITEMS);
+  lv_obj_set_style_width(ch, 0, LV_PART_INDICATOR);  // no point dots
+  lv_obj_set_style_height(ch, 0, LV_PART_INDICATOR);
+  lv_obj_remove_flag(ch, LV_OBJ_FLAG_CLICKABLE);
+  return ch;
+}
+
+void buildHistory(lv_obj_t* scr) {
+  const int r = S.st->histRange < 0 || S.st->histRange > 2 ? 0 : S.st->histRange;
+  const model::HistPoint* h = S.st->hist[r];
+  const int n = h ? S.st->histN[r] : 0;
+  int pingMax = 0, rateMax = 0;
+  for (int i = 0; i < n; ++i) {
+    const model::HistPoint& p = h[i];
+    if (p.pingMs > pingMax) pingMax = p.pingMs;
+    rateMax = std::max(rateMax, std::max<int>(p.down10, p.up10));
+  }
+  const int pTop = niceCeil(pingMax + pingMax / 5, 30);
+  const int rTop = niceCeil((rateMax + 9) / 10, 10);  // Mbit/s
+  char t[24];
+  snprintf(t, sizeof t, "%d ms", pTop);
+  lv_obj_t* pc = histChart(scr, kTop + 2, 104, "PING", t);
+  snprintf(t, sizeof t, "%d Mbit/s", rTop);
+  lv_obj_t* rc = histChart(scr, kTop + 2 + 104 + 18, 104, "TRAFFIC  (orange down, purple up)", t);
+  lv_chart_set_point_count(pc, n ? n : 1);
+  lv_chart_set_point_count(rc, n ? n : 1);
+  lv_chart_set_range(pc, LV_CHART_AXIS_PRIMARY_Y, 0, pTop);
+  lv_chart_set_range(rc, LV_CHART_AXIS_PRIMARY_Y, 0, rTop * 10);
+  lv_chart_series_t* ps = lv_chart_add_series(pc, P.info, LV_CHART_AXIS_PRIMARY_Y);
+  lv_chart_series_t* ds = lv_chart_add_series(rc, P.acc, LV_CHART_AXIS_PRIMARY_Y);
+  lv_chart_series_t* us = lv_chart_add_series(rc, P.dark ? P.railink : P.pur, LV_CHART_AXIS_PRIMARY_Y);
+  for (int i = 0; i < n; ++i) {
+    const model::HistPoint& p = h[i];
+    lv_chart_set_value_by_id(pc, ps, i, p.empty() || p.pingMs < 0 ? LV_CHART_POINT_NONE : std::min<int>(p.pingMs, pTop));
+    lv_chart_set_value_by_id(rc, ds, i, p.empty() ? LV_CHART_POINT_NONE : p.down10);
+    lv_chart_set_value_by_id(rc, us, i, p.empty() ? LV_CHART_POINT_NONE : p.up10);
+  }
+  lv_chart_refresh(pc);
+  lv_chart_refresh(rc);
+
+  // State strip between the charts: runs of the same state as one box each
+  const int sy = kTop + 2 + 104 + 5, sw = kBodyW - 16, sx = kBodyX + 8;
+  for (int i = 0; i < n;) {
+    int j = i;
+    while (j < n && h[j].state == h[i].state) ++j;
+    const int x0 = sx + sw * i / n, x1 = sx + sw * j / n;
+    lv_obj_t* b = box(scr, x0, sy, std::max(1, x1 - x0), 8);
+    const uint8_t st = h[i].state;
+    fill(b, st == model::HsOk ? P.ok : st == model::HsMeh ? P.warn : st == model::HsNoData ? P.track : P.bad);
+    if (st == model::HsNoData) lv_obj_set_style_bg_opa(b, LV_OPA_50, 0);
+    i = j;
+  }
+  static const char* const kAgo[3] = {"30 min ago", "24 h ago", "7 days ago"};
+  labelAt(scr, &lv_font_montserrat_10, P.mut, kAgo[r], kBodyX + 2, kTop + 2 + 104 + 18 + 104 + 2);
+  lv_obj_t* nw = label(scr, &lv_font_montserrat_10, P.mut, "now");
+  lv_obj_set_pos(nw, kBodyX + kBodyW - 22, kTop + 2 + 104 + 18 + 104 + 2);
+  lv_obj_t* sm = label(scr, &lv_font_montserrat_12, P.ink, S.st->histSummary[r].c_str());
+  lv_obj_set_width(sm, kBodyW - 96);
+  lv_label_set_long_mode(sm, LV_LABEL_LONG_DOT);
+  lv_obj_set_style_text_align(sm, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(sm, kBodyX + 64, kTop + 2 + 104 + 18 + 104 + 1);
 }
 
 // ---- Outage log (Diagnose > Log) ----
@@ -1618,6 +1733,7 @@ void doRebuild() {
       break;
     case Page::Diagnose:
       if (S.sub == Sub::Log) buildLog(scr);
+      else if (S.sub == Sub::History) buildHistory(scr);
       else buildDiagnose(scr);
       break;
     case Page::Actions:
@@ -1684,6 +1800,10 @@ void buttonPress() {
 bool showPage(const char* n) {
   S.lastTouch = lv_tick_get();
   S.st->starting = !strcmp(n, "start");
+  if (!strncmp(n, "history", 7)) {  // history, history24h, history7d
+    S.st->histRange = !strcmp(n, "history24h") ? 1 : !strcmp(n, "history7d") ? 2 : 0;
+    n = "history";
+  }
   S.needRebuild = true;
   if (S.st->starting) return true;
   if (!strcmp(n, "saver")) {
@@ -1694,7 +1814,7 @@ bool showPage(const char* n) {
   }
   struct { const char* name; Page p; Sub s; } const k[] = {
       {"home", Page::Home, Sub::None},          {"devices", Page::Devices, Sub::None},
-      {"diagnose", Page::Diagnose, Sub::None},  {"log", Page::Diagnose, Sub::Log},
+      {"diagnose", Page::Diagnose, Sub::None},  {"log", Page::Diagnose, Sub::Log}, {"history", Page::Diagnose, Sub::History},
       {"actions", Page::Actions, Sub::None},    {"guest", Page::Actions, Sub::Guest},
       {"settings", Page::Settings, Sub::None},  {"speed", Page::Settings, Sub::Speed},
       {"router", Page::Settings, Sub::AboutRouter}, {"screen", Page::Settings, Sub::AboutScreen}};
@@ -1708,6 +1828,7 @@ bool showPage(const char* n) {
 }
 
 bool showingDiagnose() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::None; }
+bool showingHistory() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::History; }
 bool showingLog() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::Log; }
 
 void refresh() {

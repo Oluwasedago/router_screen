@@ -15,6 +15,7 @@
 
 #include "config.h"
 #include "eventlog.h"
+#include "histstore.h"
 #include "model.h"
 #include "version.h"
 
@@ -312,6 +313,49 @@ void fillLog() {
   if (!timeOk) g_st.logSummary = std::to_string(g_st.logRows.size()) + " events recorded";
   else if (!drops) g_st.logSummary = "Last 24 h: no drops";
   else g_st.logSummary = "Last 24 h: " + std::to_string(drops) + (drops == 1 ? " drop, " : " drops, ") + durText(downS) + " down";
+}
+
+// One history point per check round (every 10 s): ping, the traffic peak
+// since the last round, echo loss, and the worst state (model::HistState).
+void feedHistory() {
+  static int lastRound = 0;
+  static bool filled = false;
+  static double peakDn = 0, peakUp = 0;
+  if (g_n.rateValid && g_n.routerReachable) {
+    peakDn = std::max(peakDn, g_n.downMbps);
+    peakUp = std::max(peakUp, g_n.upMbps);
+  }
+  const time_t tn = time(nullptr);
+  const uint32_t epoch = tn > 1700000000 ? static_cast<uint32_t>(tn) : 0;
+  if (g_n.rounds == lastRound) {
+    if (!filled) {  // the file's 24 h and 7 days before the first round
+      filled = true;
+      histstore::fill(g_st, epoch);
+    }
+    return;
+  }
+  if (lastRound == 0) Serial.printf("history: %s\n", histstore::note());  // the start-up line is lost before USB reopens
+  lastRound = g_n.rounds;
+  model::HistSample s;
+  s.pingMs = g_n.internetOk && !g_n.ipViaTcp ? g_n.pingMs : -1;
+  s.downMbps = peakDn;
+  s.upMbps = peakUp;
+  peakDn = peakUp = 0;
+  s.lost = g_n.roundLost;
+  s.sent = g_n.roundSent;
+  if (model::screenLink(g_n.wifiUp, g_n.rssi, g_n.lastRssi) != model::ScreenLink::Ok) {
+    s.state = model::HsNoData;  // this screen's own link: the network can't be judged
+  } else {
+    switch (g_st.home.mood) {
+      case model::Mood::Happy: s.state = model::HsOk; break;
+      case model::Mood::Meh: s.state = model::HsMeh; break;
+      case model::Mood::Worried: s.state = model::HsNoInternet; break;
+      default: s.state = model::HsNoRouter; break;  // down or rebooting
+    }
+  }
+  histstore::addRound(s, epoch);
+  histstore::fill(g_st, epoch);
+  if (ui::showingHistory()) ui::rebuild();
 }
 
 void applySnapshot(uint32_t now) {
@@ -681,6 +725,7 @@ void update(uint32_t now, bool live, double& tgtDn, double& tgtUp) {
   }
   updateStartup(now);
   applySnapshot(now);
+  feedHistory();
   tgtDn = g_tgtDn;
   tgtUp = g_tgtUp;
   logStatus(now);

@@ -1,3 +1,4 @@
+#include <algorithm>
 // Host tests for the TR-064 client and the model layer.
 //
 //   test_host                 unit tests only
@@ -14,6 +15,7 @@
 #include <thread>
 
 #include "model.h"
+#include "history.h"
 #include "outage_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
@@ -767,6 +769,84 @@ void testPingWindowAndDns() {
   CHECK(std::string(model::eventName(model::EventType::WanReconnect, 0)) == "Internet reconnected");
 }
 
+void testHistory() {
+  using model::History;
+  using model::HistSample;
+  using model::HistPoint;
+  static History h;
+  HistSample ok;
+  ok.pingMs = 10;
+  ok.downMbps = 5.0;
+  ok.upMbps = 0.5;
+  ok.sent = 3;
+  ok.state = model::HsOk;
+  const uint32_t t0 = 1797000000 - 1797000000 % 3600;  // on an hour boundary
+  bool saved = false;
+  // 2 hours of rounds; the 10th minute of the 2nd hour has no internet
+  for (uint32_t t = t0; t < t0 + 7200; t += 10) {
+    HistSample s = ok;
+    if (t >= t0 + 3600 + 600 && t < t0 + 3600 + 660) {
+      s.pingMs = -1;
+      s.lost = 3;
+      s.state = model::HsNoInternet;
+    }
+    if (t == t0 + 1200) s.downMbps = 80;
+    saved = h.add(s, t) || saved;
+  }
+  CHECK(saved);  // the first hour closed
+  static HistPoint out[History::kMidN];
+  const uint32_t now = t0 + 7190;
+  h.series(History::Range::Min30, now, out, History::kFineN);
+  CHECK(!out[History::kFineN - 1].empty());
+  CHECK(out[History::kFineN - 1].pingMs == 10);
+  h.series(History::Range::Day, now, out, History::kMidN);
+  CHECK(!out[History::kMidN - 1].empty());
+  int filled = 0, bad = 0, peak = 0;
+  for (int i = 0; i < History::kMidN; ++i) {
+    filled += !out[i].empty();
+    bad += out[i].state == model::HsNoInternet;
+    peak = std::max(peak, static_cast<int>(out[i].down10));
+  }
+  CHECK(filled == 24);  // 2 h = 24 periods
+  CHECK(bad == 1);      // the minute without internet marks one period
+  CHECK(peak == 800);   // 80 Mbit/s peak kept
+  History::Summary sm = History::summarize(out, History::kMidN);
+  CHECK(sm.pingMs == 10);
+  CHECK(sm.outages == 1);
+  CHECK(sm.outageS == 60);  // the real minute, not the whole period
+  char txt[80];
+  History::describe(sm, txt, sizeof txt);
+  CHECK(std::string(txt) == "Ping 10 ms - loss 0.8 % - 1 outage, 1 min");  // 20 % in 1 of 24 periods
+  h.series(History::Range::Week, now, out, History::kHourN);
+  CHECK(!out[History::kHourN - 1].empty());  // hour in progress
+  CHECK(!out[History::kHourN - 2].empty());  // the closed first hour
+  CHECK(out[History::kHourN - 2].t == t0 + 3600);
+  CHECK(out[History::kHourN - 1].state == model::HsNoInternet);
+
+  // Save and load: the 24 h and 7 day rings come back in their slots
+  static uint8_t buf[History::kMaxBytes];
+  const size_t n = h.serialize(buf, sizeof buf);
+  CHECK(n == 8 + (23 + 1) * History::kPointBytes);
+  static History g;
+  CHECK(g.deserialize(buf, n));
+  g.series(History::Range::Day, now + 600, out, History::kMidN);  // 10 min later, after a restart
+  filled = 0;
+  for (int i = 0; i < History::kMidN; ++i) filled += !out[i].empty();
+  CHECK(filled == 23);
+  CHECK(out[History::kMidN - 1].empty());  // nothing yet in the new period
+  CHECK(!g.deserialize(buf, 7));
+  buf[0] = 'X';
+  CHECK(!g.deserialize(buf, n));
+
+  // No clock: periods close by count and are laid out from the newest
+  static History u;
+  for (int i = 0; i < 65; ++i) u.add(ok, 0);
+  u.series(History::Range::Day, 0, out, History::kMidN);
+  filled = 0;
+  for (int i = 0; i < History::kMidN; ++i) filled += !out[i].empty();
+  CHECK(filled == 3);  // 2 closed periods of 30 rounds + 5 rounds in progress
+}
+
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -783,6 +863,7 @@ int main(int argc, char** argv) {
   testApHop();
   testRatings();
   testPingWindowAndDns();
+  testHistory();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

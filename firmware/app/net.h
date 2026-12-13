@@ -64,6 +64,7 @@ struct Snapshot {
   int routerPingMs = -1;    // echo to the router itself, median, -1 none
   double routerLossPct = -1;  // loss on the hop to the router (this screen's Wi-Fi), -1 until 10 rounds
   int rounds = 0;           // check rounds since start
+  int roundLost = 0, roundSent = 0;  // internet echoes of the last round that counted for loss
   uint32_t checksAtMs = 0;
 
   bool rebooting = false;  // reboot sent, router not back yet

@@ -63,7 +63,7 @@ Built for this FRITZ!Box only; support for other routers is left to forks.
 ### Phase 1: monitoring
 - [x] Packet loss, jitter, ping to the router itself (board, 2026-12-13: hop 2-10 ms, internet 7-23 ms, jitter 1-4 ms, loss 0 %)
 - [x] DNS model: router DNS vs external DNS vs IP reachability (TCP fallback when ping is blocked)
-- [ ] History: 30 min and 24 h in PSRAM, 7 days on flash (LittleFS)
+- [x] History: 30 min and 24 h in PSRAM, 7 days on flash (LittleFS, one write per hour); Diagnose > History
 - [x] WAN connection uptime (About router), reconnects and heavy loss as log events
 - [ ] RTC (PCF85063): correct times when the internet is down
 - [ ] Sound alerts after the speaker is checked: outage confirmed for 30 s, softer tone on recovery; Settings: sound on/off and quiet hours (silent at night by default)
