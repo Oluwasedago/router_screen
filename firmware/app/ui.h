@@ -7,9 +7,14 @@
 #include <utility>
 #include <vector>
 
+#include "history.h"
 #include "model.h"
 
 namespace ui {
+
+// Quiet hours for sound alerts: 22:00 to 07:00.
+constexpr int kQuietStartMin = 22 * 60;
+constexpr int kQuietEndMin = 7 * 60;
 
 struct HomeData {
   double downMbps = 0, upMbps = 0;
@@ -68,7 +73,10 @@ struct State {
   // Settings (defaults from the simulator)
   int brightness = 70;
   bool smileys = true, dark = false, clockSaver = true, autoDim = true, nightOn = true, wakeKnock = true,
-       wakeAlert = true, chime = true;
+       wakeAlert = true;
+  int soundLevel = 2;          // sound alerts: 0 off, 1 low, 2 medium, 3 high
+  bool chimeQuiet = true;      // no sound in quiet hours (kQuietStartMin-kQuietEndMin)
+  bool chimeReminder = false;  // repeat every 15 min while the internet stays out
   int saverAfterS = 30;  // idle seconds before the screensaver (Settings)
   bool speedAuto = true;
   int planDn = 100, planUp = 40;
@@ -91,6 +99,12 @@ struct State {
   std::string devicesNote;  // small note top right of Devices (one page)
   std::string dateText;
   std::vector<LogRow> logRows;  // newest first
+  // History (Diagnose > History): time slots of each range, oldest first
+  // (model::History::series), and a one-line summary per range.
+  int histRange = 0;  // 0 = 30 min, 1 = 24 h, 2 = 7 days
+  const model::HistPoint* hist[3] = {};  // owned by the caller (PSRAM on the board)
+  int histN[3] = {};
+  std::string histSummary[3];
   std::string logSummary;       // e.g. "Last 24 h: 2 drops, 3 min without internet"
 };
 
@@ -118,15 +132,19 @@ void tick(uint32_t nowMs);
 // (the first touch on the screensaver only wakes the screen).
 bool touch(bool pressed, uint32_t nowMs);
 void toast(const char* text);
+// Firmware update over Wi-Fi: full-screen progress (0-100) with a line of
+// text under it; pct < 0 hides it.
+void updateScreen(int pct, const char* line);
 // BOOT button short press: show the clock screen, or wake from it.
 void buttonPress();
 Power power();
 // Jump to a page by name (serial `page` command): home, devices, diagnose, log,
-// actions, guest, settings, speed, router, screen, saver, start (the start-up
+// actions, guest, settings, speed, router, screen, saver, history, start (the start-up
 // screen; any other page ends it). False if unknown.
 bool showPage(const char* name);
 bool showingDiagnose();
-bool showingLog();      // the outage log is on screen  // the Diagnose page is on screen (live times may redraw it)
+bool showingLog();
+bool showingHistory();      // the outage log is on screen  // the Diagnose page is on screen (live times may redraw it)
 int scaleTopDown();  // gauge ceilings currently shown (for About rows)
 int scaleTopUp();
 

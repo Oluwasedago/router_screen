@@ -21,11 +21,14 @@ void load(ui::State& s) {
   s.nightOn = p.getBool("night", s.nightOn);
   s.wakeKnock = p.getBool("knock", s.wakeKnock);
   s.wakeAlert = p.getBool("alert", s.wakeAlert);
-  s.chime = p.getBool("chime", s.chime);
+  s.soundLevel = p.getInt("sndlvl", p.getBool("chime", true) ? s.soundLevel : 0);
+  s.chimeQuiet = p.getBool("chimequiet", s.chimeQuiet);
+  s.chimeReminder = p.getBool("chimerem", s.chimeReminder);
   s.speedAuto = p.getBool("spdauto", s.speedAuto);
   s.planDn = p.getInt("plandn", s.planDn);
   s.planUp = p.getInt("planup", s.planUp);
   s.saverAfterS = p.getInt("saver", s.saverAfterS);
+  if (s.soundLevel < 0 || s.soundLevel > 3) s.soundLevel = 2;
   if (s.brightness < 10) s.brightness = 10;  // older saves allowed 5 %
   p.end();
 }
@@ -45,7 +48,9 @@ void saveIfDue(const ui::State& s, uint32_t nowMs) {
   p.putBool("night", s.nightOn);
   p.putBool("knock", s.wakeKnock);
   p.putBool("alert", s.wakeAlert);
-  p.putBool("chime", s.chime);
+  p.putInt("sndlvl", s.soundLevel);
+  p.putBool("chimequiet", s.chimeQuiet);
+  p.putBool("chimerem", s.chimeReminder);
   p.putBool("spdauto", s.speedAuto);
   p.putInt("plandn", s.planDn);
   p.putInt("planup", s.planUp);

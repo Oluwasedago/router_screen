@@ -33,6 +33,58 @@ class RateMeter {
   double bps_ = 0;
 };
 
+// ---- Ping quality: loss and jitter ----------------------------------------
+
+// The last 5 minutes of echo replies: 30 rounds of 3 echoes, one round every
+// 10 s. Loss and jitter are judged only after 10 rounds. Jitter is the mean
+// difference between consecutive answered echoes (as in RFC 3550, unsmoothed).
+class PingWindow {
+ public:
+  static constexpr int kMax = 90;
+  static constexpr int kMinSamples = 30;
+  void add(int ms);  // -1 = no reply
+  void clear() { n_ = head_ = 0; }
+  int count() const { return n_; }
+  bool enough() const { return n_ >= kMinSamples; }
+  double lossPct() const;  // 0..100, 0 when empty
+  int jitterMs() const;    // -1 if no two answered echoes in a row
+
+ private:
+  int16_t at(int i) const { return s_[(head_ - n_ + i + kMax) % kMax]; }  // 0 = oldest
+  int16_t s_[kMax] = {};
+  int head_ = 0, n_ = 0;
+};
+
+// Thresholds (the audit's score points where a component drops to 50).
+constexpr double kMehLossPct = 2.5;  // a bit unreliable
+constexpr double kBadLossPct = 10;   // calls and games break up: worried
+constexpr int kMehJitterMs = 30;
+
+// ---- DNS model --------------------------------------------------------------
+
+// Each check round looks a name up through the router's DNS and through an
+// external resolver (1.1.1.1, then 9.9.9.9), and tests IP reachability (ping,
+// then TCP 443 for networks that block ping). Devices in the house use the
+// router's DNS, so that one decides whether websites open.
+enum class DnsState {
+  Unknown,          // no round yet
+  Healthy,          // router DNS answers in time
+  RouterSlow,       // router DNS answers, >= kSlowDnsMs: websites open late
+  RouterBroken,     // router DNS fails, external works: restart the router
+  UpstreamBroken,   // both fail, IP works: provider DNS or filtering upstream
+  ExternalBlocked,  // router works, external fails: info only, house unaffected
+  NoInternet,       // IP does not get through (answers may come from the router's cache)
+};
+struct DnsInput {
+  bool ran = false;
+  bool routerOk = true;
+  int routerMs = -1;
+  bool externalOk = true;
+  bool ipOk = true;
+};
+DnsState dnsState(const DnsInput& in);
+const char* dnsStateName(DnsState s);
+
 // ---- Mood ----------------------------------------------------------------
 
 enum class Mood { Happy, Meh, Worried, Down, Rebooting };
@@ -47,6 +99,8 @@ struct Observation {
   bool routerUptimeReset = false;  // uptime went down since the last sample
   bool dnsOk = true;             // name lookups answer (true if not measured)
   int dnsMs = -1;                // lookup time, -1 if unknown
+  double lossPct = -1;           // internet echo loss over 5 min, -1 if not enough samples
+  int jitterMs = -1;             // internet echo jitter over 5 min, -1 if unknown
 };
 
 class MoodEngine {
@@ -91,7 +145,7 @@ double gaugeFraction(double mbps, const Scale& s);
 
 enum class Check { Ok, Warn, Bad, Unknown };
 enum class Node { Screen = 0, Router, Line, Internet, Dns, Count };
-enum class Verdict { Ok, Slow, DnsDown, WanDown, RouterDown, Rebooting, ScreenOffline };
+enum class Verdict { Ok, Slow, Lossy, DnsDown, WanDown, RouterDown, Rebooting, ScreenOffline };
 
 struct DiagnoseInput {
   bool screenWifiOk = true;
@@ -102,6 +156,8 @@ struct DiagnoseInput {
   int internetMs = -1;     // -1 unknown
   bool dnsOk = true;
   int dnsMs = -1;          // -1 unknown
+  double lossPct = -1;     // -1 not enough samples
+  int jitterMs = -1;       // -1 unknown
 };
 
 struct DiagnoseResult {
@@ -166,6 +222,13 @@ struct EventConditions {
 // never logged as the router's. Nothing is logged before the router was first
 // reached (joining Wi-Fi at start-up is not an outage).
 EventConditions eventConditions(const EventInput& in);
+
+// The internet connection restarted between two polls without the screen
+// seeing it down: connected both times, its uptime went back (by more than
+// 5 s), and the router itself did not restart. Providers force this about
+// once a day on many DSL lines; it usually brings a new public address.
+bool wanReconnected(bool prevConnected, uint32_t prevUptimeS, bool connected, uint32_t uptimeS,
+                    bool routerRestarted);
 
 // ---- Health ratings for the About screen -------------------------------------
 

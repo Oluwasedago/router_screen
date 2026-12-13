@@ -11,3 +11,8 @@
 #ifndef REBOOT_PIN
 #define REBOOT_PIN ""
 #endif
+
+// Password for firmware updates over Wi-Fi. Empty = updates over Wi-Fi are off.
+#ifndef OTA_PASSWORD
+#define OTA_PASSWORD ""
+#endif

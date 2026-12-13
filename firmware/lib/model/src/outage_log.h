@@ -25,6 +25,8 @@ enum class EventType : uint8_t {
   RebootFromScreen = 7,  // reboot sent from the screen (instant)
   ScreenWeak = 8,        // this screen's Wi-Fi too weak to reach the router
   ScreenRestart = 9,     // this screen started; detail = RestartKind (instant)
+  WanReconnect = 10,     // the internet connection restarted without a seen outage (instant)
+  HeavyLoss = 11,        // 10 % or more of internet echoes lost over 5 min
   Count                  // keep last
 };
 constexpr int kEventTypes = static_cast<int>(EventType::Count);

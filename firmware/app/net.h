@@ -56,6 +56,15 @@ struct Snapshot {
   int pingMs = -1;          // median of 3, -1 none
   bool dnsOk = false;       // the router's DNS answered with an address
   int dnsMs = -1;
+  bool extDnsOk = false;    // an external resolver (1.1.1.1, then 9.9.9.9) answered
+  int extDnsMs = -1;
+  bool ipViaTcp = false;    // pings failed but TCP 443 to 1.1.1.1 connected
+  double lossPct = -1;      // internet echo loss over 5 min, -1 until 10 rounds
+  int jitterMs = -1;        // internet echo jitter over 5 min, -1 unknown
+  int routerPingMs = -1;    // echo to the router itself, median, -1 none
+  double routerLossPct = -1;  // loss on the hop to the router (this screen's Wi-Fi), -1 until 10 rounds
+  int rounds = 0;           // check rounds since start
+  int roundLost = 0, roundSent = 0;  // internet echoes of the last round that counted for loss
   uint32_t checksAtMs = 0;
 
   bool rebooting = false;  // reboot sent, router not back yet

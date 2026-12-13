@@ -119,6 +119,8 @@ const char* eventName(EventType t, uint8_t detail) {
     case EventType::RouterSilent: return "Router not answering";
     case EventType::ScreenWifi: return "Screen lost Wi-Fi";
     case EventType::RouterRestart: return "Router restarted";
+    case EventType::WanReconnect: return "Internet reconnected";
+    case EventType::HeavyLoss: return "Heavy packet loss";
     case EventType::RebootFromScreen: return "Reboot sent from screen";
     case EventType::ScreenWeak: return "Screen Wi-Fi too weak";
     case EventType::ScreenRestart:

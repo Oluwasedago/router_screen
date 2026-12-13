@@ -1,3 +1,4 @@
+#include <algorithm>
 // Host tests for the TR-064 client and the model layer.
 //
 //   test_host                 unit tests only
@@ -14,6 +15,9 @@
 #include <thread>
 
 #include "model.h"
+#include "history.h"
+#include "rtc_codec.h"
+#include "chime.h"
 #include "outage_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
@@ -683,6 +687,242 @@ void testRatings() {
   CHECK(model::rateSignal(model::kWeakDbm - 1).level == Level::Bad);
 }
 
+void testPingWindowAndDns() {
+  model::PingWindow w;
+  CHECK(w.jitterMs() == -1);
+  CHECK(!w.enough());
+  for (int i = 0; i < 29; ++i) w.add(10);
+  CHECK(!w.enough());
+  w.add(-1);
+  CHECK(w.enough());
+  CHECK(std::fabs(w.lossPct() - 100.0 / 30) < 0.01);
+  CHECK(w.jitterMs() == 0);
+  model::PingWindow j;  // 10, 30, 10, 30: every step 20 ms
+  for (int i = 0; i < 4; ++i) j.add(i % 2 ? 30 : 10);
+  CHECK(j.jitterMs() == 20);
+  j.add(-1);
+  j.add(100);  // a gap breaks the pair: no 30->100 step
+  CHECK(j.jitterMs() == 20);
+  model::PingWindow r;  // ring keeps the newest 90
+  for (int i = 0; i < 90; ++i) r.add(-1);
+  for (int i = 0; i < 90; ++i) r.add(5);
+  CHECK(r.count() == 90);
+  CHECK(r.lossPct() == 0);
+  r.add(-1);
+  CHECK(std::fabs(r.lossPct() - 100.0 / 90) < 0.01);
+
+  using model::DnsState;
+  model::DnsInput d;
+  CHECK(model::dnsState(d) == DnsState::Unknown);
+  d.ran = true;
+  d.routerMs = 12;
+  CHECK(model::dnsState(d) == DnsState::Healthy);
+  d.routerMs = 250;
+  CHECK(model::dnsState(d) == DnsState::RouterSlow);
+  d.routerOk = false;
+  CHECK(model::dnsState(d) == DnsState::RouterBroken);
+  d.externalOk = false;
+  CHECK(model::dnsState(d) == DnsState::UpstreamBroken);
+  d.ipOk = false;
+  CHECK(model::dnsState(d) == DnsState::NoInternet);
+  d.routerOk = true;  // names from the router's cache, no IP: still no internet
+  CHECK(model::dnsState(d) == DnsState::NoInternet);
+  d.ipOk = true;
+  d.routerMs = 20;
+  CHECK(model::dnsState(d) == DnsState::ExternalBlocked);
+
+  using model::Mood;
+  model::Observation o;
+  o.routerReachable = o.wanUp = true;
+  o.latencyMs = 10;
+  CHECK(model::MoodEngine::classify(o) == Mood::Happy);
+  o.lossPct = 2.4;
+  CHECK(model::MoodEngine::classify(o) == Mood::Happy);
+  o.lossPct = 2.5;
+  CHECK(model::MoodEngine::classify(o) == Mood::Meh);
+  o.lossPct = 10;
+  CHECK(model::MoodEngine::classify(o) == Mood::Worried);
+  o.lossPct = 0;
+  o.jitterMs = 30;
+  CHECK(model::MoodEngine::classify(o) == Mood::Meh);
+  o.jitterMs = 3;
+  o.dnsOk = false;  // DNS failure is never hidden by good numbers
+  CHECK(model::MoodEngine::classify(o) == Mood::Worried);
+
+  model::DiagnoseInput di;
+  di.internetMs = 10;
+  di.dnsMs = 10;
+  di.lossPct = 5;
+  model::DiagnoseResult dr = model::diagnose(di);
+  CHECK(dr.verdict == model::Verdict::Lossy);
+  CHECK(dr.node[static_cast<int>(model::Node::Internet)] == model::Check::Warn);
+  di.lossPct = 12;
+  dr = model::diagnose(di);
+  CHECK(dr.node[static_cast<int>(model::Node::Internet)] == model::Check::Bad);
+  di.lossPct = 0;
+  di.jitterMs = 40;
+  CHECK(model::diagnose(di).verdict == model::Verdict::Slow);
+  // WAN reconnect seen only through its uptime
+  CHECK(model::wanReconnected(true, 86000, true, 12, false));
+  CHECK(!model::wanReconnected(true, 86000, true, 12, true));    // the router restarted
+  CHECK(!model::wanReconnected(false, 86000, true, 12, false));  // the outage was seen
+  CHECK(!model::wanReconnected(true, 100, true, 98, false));     // clock jitter, not a reconnect
+  CHECK(!model::wanReconnected(true, 100, true, 102, false));
+  CHECK(std::string(model::eventName(model::EventType::WanReconnect, 0)) == "Internet reconnected");
+}
+
+void testHistory() {
+  using model::History;
+  using model::HistSample;
+  using model::HistPoint;
+  static History h;
+  HistSample ok;
+  ok.pingMs = 10;
+  ok.downMbps = 5.0;
+  ok.upMbps = 0.5;
+  ok.sent = 3;
+  ok.state = model::HsOk;
+  const uint32_t t0 = 1797000000 - 1797000000 % 3600;  // on an hour boundary
+  bool saved = false;
+  // 2 hours of rounds; the 10th minute of the 2nd hour has no internet
+  for (uint32_t t = t0; t < t0 + 7200; t += 10) {
+    HistSample s = ok;
+    if (t >= t0 + 3600 + 600 && t < t0 + 3600 + 660) {
+      s.pingMs = -1;
+      s.lost = 3;
+      s.state = model::HsNoInternet;
+    }
+    if (t == t0 + 1200) s.downMbps = 80;
+    saved = h.add(s, t) || saved;
+  }
+  CHECK(saved);  // the first hour closed
+  static HistPoint out[History::kMidN];
+  const uint32_t now = t0 + 7190;
+  h.series(History::Range::Min30, now, out, History::kFineN);
+  CHECK(!out[History::kFineN - 1].empty());
+  CHECK(out[History::kFineN - 1].pingMs == 10);
+  h.series(History::Range::Day, now, out, History::kMidN);
+  CHECK(!out[History::kMidN - 1].empty());
+  int filled = 0, bad = 0, peak = 0;
+  for (int i = 0; i < History::kMidN; ++i) {
+    filled += !out[i].empty();
+    bad += out[i].state == model::HsNoInternet;
+    peak = std::max(peak, static_cast<int>(out[i].down10));
+  }
+  CHECK(filled == 24);  // 2 h = 24 periods
+  CHECK(bad == 1);      // the minute without internet marks one period
+  CHECK(peak == 800);   // 80 Mbit/s peak kept
+  History::Summary sm = History::summarize(out, History::kMidN);
+  CHECK(sm.pingMs == 10);
+  CHECK(sm.outages == 1);
+  CHECK(sm.outageS == 60);  // the real minute, not the whole period
+  char txt[80];
+  History::describe(sm, txt, sizeof txt);
+  CHECK(std::string(txt) == "Ping 10 ms - loss 0.8 % - 1 outage, 1 min");  // 20 % in 1 of 24 periods
+  h.series(History::Range::Week, now, out, History::kHourN);
+  CHECK(!out[History::kHourN - 1].empty());  // hour in progress
+  CHECK(!out[History::kHourN - 2].empty());  // the closed first hour
+  CHECK(out[History::kHourN - 2].t == t0 + 3600);
+  CHECK(out[History::kHourN - 1].state == model::HsNoInternet);
+
+  // Save and load: the 24 h and 7 day rings come back in their slots
+  static uint8_t buf[History::kMaxBytes];
+  const size_t n = h.serialize(buf, sizeof buf);
+  CHECK(n == 8 + (23 + 1) * History::kPointBytes);
+  static History g;
+  CHECK(g.deserialize(buf, n));
+  g.series(History::Range::Day, now + 600, out, History::kMidN);  // 10 min later, after a restart
+  filled = 0;
+  for (int i = 0; i < History::kMidN; ++i) filled += !out[i].empty();
+  CHECK(filled == 23);
+  CHECK(out[History::kMidN - 1].empty());  // nothing yet in the new period
+  CHECK(!g.deserialize(buf, 7));
+  buf[0] = 'X';
+  CHECK(!g.deserialize(buf, n));
+
+  // No clock: periods close by count and are laid out from the newest
+  static History u;
+  for (int i = 0; i < 65; ++i) u.add(ok, 0);
+  u.series(History::Range::Day, 0, out, History::kMidN);
+  filled = 0;
+  for (int i = 0; i < History::kMidN; ++i) filled += !out[i].empty();
+  CHECK(filled == 3);  // 2 closed periods of 30 rounds + 5 rounds in progress
+}
+
+void testRtcCodec() {
+  uint8_t r[7];
+  uint32_t e = 0;
+  model::rtcEncode(1797169920, r);  // Sun 13 Dec 2026 13:52:00 UTC
+  CHECK(r[0] == 0x00 && r[1] == 0x52 && r[2] == 0x13 && r[3] == 0x13 && r[5] == 0x12 && r[6] == 0x26);
+  CHECK(r[4] == 0);  // Sunday
+  CHECK(model::rtcDecode(r, e) && e == 1797169920);
+  model::rtcEncode(1835481599, r);  // 2028-02-29 23:59:59 UTC, leap day
+  CHECK(r[3] == 0x29 && r[5] == 0x02 && r[2] == 0x23);
+  CHECK(model::rtcDecode(r, e) && e == 1835481599);
+  r[0] |= 0x80;  // oscillator stopped: not trusted
+  CHECK(!model::rtcDecode(r, e));
+  const uint8_t never[7] = {0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x00};  // 2000-01-01, never set
+  CHECK(!model::rtcDecode(never, e));
+  const uint8_t bad[7] = {0x5A, 0x00, 0x00, 0x01, 0x06, 0x01, 0x26};  // not BCD
+  CHECK(!model::rtcDecode(bad, e));
+}
+
+void testChime() {
+  using model::ChimeOut;
+  using model::NetSense;
+  model::ChimeConfig on;
+  model::ChimeRules r;
+  CHECK(r.step(0, NetSense::Up, false, on) == ChimeOut::None);
+  CHECK(r.step(1000, NetSense::Down, false, on) == ChimeOut::None);
+  CHECK(r.step(20000, NetSense::Up, false, on) == ChimeOut::None);  // short blip: silent, no recovery tone
+  CHECK(r.step(30000, NetSense::Down, false, on) == ChimeOut::None);
+  CHECK(r.step(59999, NetSense::Down, false, on) == ChimeOut::None);
+  CHECK(r.step(60000, NetSense::Down, false, on) == ChimeOut::Alert);  // 30 s out
+  CHECK(r.step(61000, NetSense::Down, false, on) == ChimeOut::None);   // only once
+  CHECK(r.step(2000000, NetSense::Down, false, on) == ChimeOut::None); // reminder off by default
+  CHECK(r.step(2001000, NetSense::Unknown, false, on) == ChimeOut::None);  // screen's own Wi-Fi: hold
+  CHECK(r.step(2002000, NetSense::Up, false, on) == ChimeOut::Recovered);
+  CHECK(r.step(2003000, NetSense::Up, false, on) == ChimeOut::None);
+
+  model::ChimeConfig rem;
+  rem.reminder = true;
+  model::ChimeRules r2;
+  r2.step(0, NetSense::Down, false, rem);
+  CHECK(r2.step(30000, NetSense::Down, false, rem) == ChimeOut::Alert);
+  CHECK(r2.step(30000 + 15 * 60000 - 1, NetSense::Down, false, rem) == ChimeOut::None);
+  CHECK(r2.step(30000 + 15 * 60000, NetSense::Down, false, rem) == ChimeOut::Reminder);
+
+  // Quiet hours: no alert; still out when they end -> alert then. No recovery tone if never alerted.
+  model::ChimeRules r3;
+  r3.step(0, NetSense::Down, true, on);
+  CHECK(r3.step(40000, NetSense::Down, true, on) == ChimeOut::None);
+  CHECK(r3.step(50000, NetSense::Down, false, on) == ChimeOut::Alert);
+  model::ChimeRules r4;
+  r4.step(0, NetSense::Down, true, on);
+  r4.step(40000, NetSense::Down, true, on);
+  CHECK(r4.step(50000, NetSense::Up, false, on) == ChimeOut::None);
+  // Sound off: nothing at all.
+  model::ChimeConfig off;
+  off.enabled = false;
+  model::ChimeRules r5;
+  r5.step(0, NetSense::Down, false, off);
+  CHECK(r5.step(60000, NetSense::Down, false, off) == ChimeOut::None);
+  CHECK(r5.step(70000, NetSense::Up, false, off) == ChimeOut::None);
+  // Alerted, then quiet hours start before recovery: no tone at night.
+  model::ChimeRules r6;
+  r6.step(0, NetSense::Down, false, on);
+  CHECK(r6.step(30000, NetSense::Down, false, on) == ChimeOut::Alert);
+  CHECK(r6.step(40000, NetSense::Up, true, on) == ChimeOut::None);
+
+  CHECK(model::inQuietHours(22 * 60, 22 * 60, 7 * 60));
+  CHECK(model::inQuietHours(3 * 60, 22 * 60, 7 * 60));
+  CHECK(!model::inQuietHours(7 * 60, 22 * 60, 7 * 60));
+  CHECK(!model::inQuietHours(12 * 60, 22 * 60, 7 * 60));
+  CHECK(model::inQuietHours(13 * 60, 12 * 60, 14 * 60));
+  CHECK(!model::inQuietHours(15 * 60, 12 * 60, 14 * 60));
+  CHECK(model::inQuietHours(-1, 22 * 60, 7 * 60));  // clock unknown: quiet
+  CHECK(!model::inQuietHours(3 * 60, 0, 0));        // empty window
+}
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -698,6 +938,10 @@ int main(int argc, char** argv) {
   testOutageLog();
   testApHop();
   testRatings();
+  testPingWindowAndDns();
+  testHistory();
+  testRtcCodec();
+  testChime();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

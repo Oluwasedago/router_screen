@@ -8,7 +8,7 @@
 
 namespace demo {
 
-const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns"};
+const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns", "loss"};
 
 int sceneFor(const char* name) {
   for (int i = 0; i < kSceneCount; ++i)
@@ -16,7 +16,60 @@ int sceneFor(const char* name) {
   return -1;
 }
 
+// A week of made-up history, built once: ping 8-10 ms with an evening rise,
+// traffic peaking in the evenings, one 6-minute line drop yesterday evening
+// (matches the demo log) and a slow spell. Ends at the demo clock, 14:32.
+void fillHistory(ui::State& st) {
+  static model::History* h = nullptr;
+  constexpr uint32_t kEnd = 1797168720;  // Sun 13 Dec 2026 14:32 local time (13:32 UTC)
+  if (!h) {
+    h = new model::History();
+    uint32_t seed = 12345;
+    auto rnd = [&seed]() {
+      seed = seed * 1103515245u + 12345u;
+      return static_cast<int>((seed >> 16) & 0x7FFF);
+    };
+    for (uint32_t t = kEnd - 7 * 86400; t <= kEnd; t += 10) {
+      const int hour = static_cast<int>(((t + 3600) % 86400) / 3600);
+      const bool evening = hour >= 18 && hour <= 22;
+      model::HistSample s;
+      s.sent = 3;
+      s.pingMs = 8 + rnd() % 3 + (evening ? 4 + rnd() % 4 : 0);
+      s.downMbps = (evening ? 8 + rnd() % 40 : hour < 7 ? 0.2 : 1 + rnd() % 8) * (rnd() % 20 == 0 ? 2.5 : 1);
+      s.upMbps = s.downMbps / 9 + 0.1;
+      s.state = model::HsOk;
+      if (t >= kEnd - 70800 && t < kEnd - 70428) {  // Sat 18:54, 6 min 12 s
+        s.pingMs = -1;
+        s.lost = 3;
+        s.state = model::HsNoInternet;
+        s.downMbps = s.upMbps = 0;
+      } else if (t >= kEnd - 2 * 86400 + 30000 && t < kEnd - 2 * 86400 + 31800) {
+        s.pingMs = 75 + rnd() % 40;  // a slow half hour on Friday
+        s.state = model::HsMeh;
+      }
+      h->add(s, t);
+    }
+  }
+  const model::History::Range rs[3] = {model::History::Range::Min30, model::History::Range::Day,
+                                       model::History::Range::Week};
+  const int ns[3] = {model::History::kFineN, model::History::kMidN, model::History::kHourN};
+  // Allocated on first use: a static array would sit in the board's internal
+  // RAM (12 KB) even when demo mode never runs.
+  using Slots = model::HistPoint[model::History::kMidN];
+  static Slots* slots = nullptr;
+  if (!slots) slots = new Slots[3];
+  for (int i = 0; i < 3; ++i) {
+    h->series(rs[i], kEnd, slots[i], ns[i]);
+    st.hist[i] = slots[i];
+    st.histN[i] = ns[i];
+    char b[80];
+    model::History::describe(model::History::summarize(slots[i], ns[i]), b, sizeof b);
+    st.histSummary[i] = b;
+  }
+}
+
 void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_tgtUp) {
+  fillHistory(g_st);
   using model::Check;
   using model::Mood;
   ui::HomeData& h = g_st.home;
@@ -122,12 +175,19 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 7:
       h.mood = Mood::Worried;
       h.title = "Websites won't open";
-      h.moodSub = "DNS lookups fail; the internet itself is fine - 12:04";
+      h.moodSub = "Router's DNS fails (outside works). Restart router - 12:04";
       h.saverStatus = "DNS failing - 12:04";
       g_st.check[4] = Check::Bad;
-      g_st.checkText[4] = "no answer";
-      g_st.verdict = "The internet answers, but name lookups (DNS) fail, so websites will not open. "
-                     "Try Reconnect; if it stays, restart the router.";
+      g_st.checkText[4] = "router fails";
+      g_st.verdict = "The internet answers and outside DNS works, but the router's DNS fails, so websites will not open. Restart the router.";
+      break;
+    case 8:
+      h.mood = Mood::Meh;
+      h.moodSub = "Some packets get lost (4.4 % in 5 min): calls may stutter";
+      h.saverStatus = "Packet loss 4.4 %";
+      g_st.check[3] = Check::Warn;
+      g_st.checkText[3] = "4.4 % loss";
+      g_st.verdict = "The internet works, but 4.4 % of packets get lost. If it stays, try Reconnect; if the line keeps losing, call your provider.";
       break;
     default:
       h.mood = Mood::Happy;
@@ -139,8 +199,8 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   g_st.aboutRouter = {{"Model", "FRITZ!Box 5690 Pro"}, {"Firmware", "8.03"}, {"Uptime", "2d 04h 17m"},
                       {"Line", "DSL Up, max 140/44"}, {"Usable speed", "113/41 Mbit/s"},
                       {"Internet", "Connected"}, {"WAN address", "203.0.113.24"}, {"Router address", "192.168.178.1"},
-                      {"Wi-Fi", "Home Wi-Fi + guest"}, {"Speed bars", "log scale to usable"},
-                      {"Ping", "9 ms (1.1.1.1)"}, {"DNS", "11 ms (router)"}, {"Last answer", "just now"}};
+                      {"Wi-Fi", "Home Wi-Fi + guest"}, {"Ping", "9 ms, jitter 2 ms"},
+                      {"Loss (5 min)", "0.0 %, Wi-Fi hop 0.0 %"}, {"DNS router / 1.1.1.1", "11 ms / 14 ms"}, {"Last answer", "just now"}};
   g_st.aboutScreen = {{"Board", "Waveshare 3.5\" -C"}, {"Firmware", "v0.4"},
                       {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm via repeater"}, {"Time source", "NTP - synced"},
                       {"Running for", "3d 02h 41m"}, {"Backlight", std::to_string(g_st.brightness) + " %"},

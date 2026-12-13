@@ -46,7 +46,9 @@ Mood MoodEngine::classify(const Observation& o) {
   if (!o.routerReachable) return Mood::Down;
   if (!o.wanUp || !o.internetOk) return Mood::Worried;
   if (!o.dnsOk) return Mood::Worried;  // websites won't open, however good the ping
+  if (o.lossPct >= kBadLossPct) return Mood::Worried;
   if (o.dnsMs >= kMehDnsMs) return Mood::Meh;
+  if (o.lossPct >= kMehLossPct || o.jitterMs >= kMehJitterMs) return Mood::Meh;
   // The simulator also lists "speed under half of normal" for meh. Router
   // counters show traffic, not capacity, so an idle line would look slow:
   // that rule is left out until there is a real throughput signal.
@@ -170,13 +172,17 @@ DiagnoseResult diagnose(const DiagnoseInput& in) {
   }
   set(Node::Line, Check::Ok);
 
-  const bool netSlow = in.internetMs >= kSlowInternetMs;
+  const bool netSlow = in.internetMs >= kSlowInternetMs || in.jitterMs >= kMehJitterMs;
   const bool dnsSlow = in.dnsMs >= kSlowDnsMs;
-  set(Node::Internet, !in.internetOk ? Check::Bad : netSlow ? Check::Warn : Check::Ok);
+  const bool lossy = in.lossPct >= kMehLossPct;
+  set(Node::Internet, !in.internetOk || in.lossPct >= kBadLossPct ? Check::Bad
+                      : netSlow || lossy                          ? Check::Warn
+                                                                  : Check::Ok);
   set(Node::Dns, !in.dnsOk ? Check::Bad : dnsSlow ? Check::Warn : Check::Ok);
 
   if (!in.internetOk) r.verdict = Verdict::WanDown;  // line up, but nothing gets through
   else if (!in.dnsOk) r.verdict = Verdict::DnsDown;
+  else if (lossy) r.verdict = Verdict::Lossy;
   else if (netSlow || dnsSlow) r.verdict = Verdict::Slow;
   else r.verdict = Verdict::Ok;
   return r;
@@ -236,6 +242,62 @@ Rating rateSignal(int dbm) {
   if (dbm < kWeakDbm) return {Level::Bad, "weak"};
   if (dbm < -67) return {Level::Fair, "fair"};
   return {Level::Good, "strong"};
+}
+
+// ---- Ping window ---------------------------------------------------------------
+
+void PingWindow::add(int ms) {
+  s_[head_] = static_cast<int16_t>(ms < 0 ? -1 : ms > 30000 ? 30000 : ms);
+  head_ = (head_ + 1) % kMax;
+  if (n_ < kMax) ++n_;
+}
+
+double PingWindow::lossPct() const {
+  if (!n_) return 0;
+  int lost = 0;
+  for (int i = 0; i < n_; ++i) lost += at(i) < 0;
+  return 100.0 * lost / n_;
+}
+
+int PingWindow::jitterMs() const {
+  long sum = 0;
+  int pairs = 0;
+  for (int i = 1; i < n_; ++i) {
+    const int a = at(i - 1), b = at(i);
+    if (a < 0 || b < 0) continue;
+    sum += a > b ? a - b : b - a;
+    ++pairs;
+  }
+  return pairs ? static_cast<int>((sum + pairs / 2) / pairs) : -1;
+}
+
+// ---- DNS model ----------------------------------------------------------------
+
+DnsState dnsState(const DnsInput& in) {
+  if (!in.ran) return DnsState::Unknown;
+  if (!in.ipOk) return DnsState::NoInternet;
+  if (!in.routerOk) return in.externalOk ? DnsState::RouterBroken : DnsState::UpstreamBroken;
+  if (!in.externalOk) return DnsState::ExternalBlocked;
+  if (in.routerMs >= kSlowDnsMs) return DnsState::RouterSlow;
+  return DnsState::Healthy;
+}
+
+const char* dnsStateName(DnsState s) {
+  switch (s) {
+    case DnsState::Unknown: return "unknown";
+    case DnsState::Healthy: return "healthy";
+    case DnsState::RouterSlow: return "router-slow";
+    case DnsState::RouterBroken: return "router-broken";
+    case DnsState::UpstreamBroken: return "upstream-broken";
+    case DnsState::ExternalBlocked: return "external-blocked";
+    case DnsState::NoInternet: return "no-internet";
+  }
+  return "?";
+}
+
+bool wanReconnected(bool prevConnected, uint32_t prevUptimeS, bool connected, uint32_t uptimeS,
+                    bool routerRestarted) {
+  return prevConnected && connected && !routerRestarted && uptimeS + 5 < prevUptimeS;
 }
 
 }  // namespace model

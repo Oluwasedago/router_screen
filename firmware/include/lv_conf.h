@@ -44,6 +44,7 @@
 #define LV_USE_SLIDER 1
 #define LV_USE_SWITCH 1
 #define LV_USE_QRCODE 1  // guest Wi-Fi join code
+#define LV_USE_CHART 1   // Diagnose > History
 #define LV_USE_TINY_TTF 1  // big screensaver clock from an embedded TrueType font
 #define LV_TINY_TTF_FILE_SUPPORT 0
 

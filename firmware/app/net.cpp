@@ -129,11 +129,13 @@ TaskHandle_t g_checksTask = nullptr, g_pollTask = nullptr;
 
 struct PingRun {
   SemaphoreHandle_t done;
-  uint32_t times[8];
+  int times[8];  // in order sent, -1 = no reply
   int n;
 };
 
-int pingMedianMs(const char* target) {
+// 3 echoes; each reply time (or -1) goes to out[] in order. Returns the median
+// of the answered ones, -1 if none answered.
+int pingRound(const char* target, int out[3]) {
   PingRun run{xSemaphoreCreateBinary(), {}, 0};
   esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
   ipaddr_aton(target, &cfg.target_addr);
@@ -147,7 +149,11 @@ int pingMedianMs(const char* target) {
     auto* r = static_cast<PingRun*>(a);
     uint32_t ms = 0;
     esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &ms, sizeof ms);
-    if (r->n < 8) r->times[r->n++] = ms;
+    if (r->n < 8) r->times[r->n++] = static_cast<int>(ms);
+  };
+  cbs.on_ping_timeout = [](esp_ping_handle_t, void* a) {
+    auto* r = static_cast<PingRun*>(a);
+    if (r->n < 8) r->times[r->n++] = -1;
   };
   cbs.on_ping_end = [](esp_ping_handle_t, void* a) { xSemaphoreGive(static_cast<PingRun*>(a)->done); };
   esp_ping_handle_t h = nullptr;
@@ -157,13 +163,28 @@ int pingMedianMs(const char* target) {
     xSemaphoreTake(run.done, pdMS_TO_TICKS(8000));
     esp_ping_stop(h);
     esp_ping_delete_session(h);
-    if (run.n) {
-      std::sort(run.times, run.times + run.n);
-      result = static_cast<int>(run.times[run.n / 2]);
+    int ok[8], k = 0;
+    for (int i = 0; i < run.n; ++i)
+      if (run.times[i] >= 0) ok[k++] = run.times[i];
+    if (k) {
+      std::sort(ok, ok + k);
+      result = ok[k / 2];
     }
   }
+  for (int i = 0; i < 3; ++i) out[i] = i < run.n ? run.times[i] : -1;
   vSemaphoreDelete(run.done);
   return result;
+}
+
+// Some networks drop ping while browsing works: a TCP connect to 443 proves
+// the internet is reachable. Returns the connect time, -1 if it failed.
+int tcpReachMs(IPAddress ip) {
+  WiFiClient c;
+  const uint32_t t0 = millis();
+  const int ok = c.connect(ip, 443, 1500);
+  const int ms = static_cast<int>(millis() - t0);
+  c.stop();
+  return ok ? ms : -1;
 }
 
 // Returns the answer time in ms, or -1 if no usable answer within 2 s.
@@ -214,20 +235,66 @@ void checksTask(void*) {
   static const char* const kNames[] = {"www.google.com", "www.wikipedia.org", "www.cloudflare.com",
                                        "www.apple.com",  "www.microsoft.com", "www.amazon.de"};
   unsigned next = 0;
+  // Loss and jitter over the last 5 min. Internet echoes count only in rounds
+  // where the router answered all of its own: a loss on this screen's Wi-Fi is
+  // not the internet's fault (it shows as router loss instead).
+  static model::PingWindow inet, hop;
+  bool routerPings = false;  // the router has answered an echo at least once
+  int rounds = 0;
   for (;;) {
     if (WiFi.isConnected()) {
-      int ping = pingMedianMs("1.1.1.1");
-      if (ping < 0) ping = pingMedianMs("8.8.8.8");
+      int r[3], a[3], b[3];
+      const String gw = WiFi.gatewayIP().toString();
+      const int routerMs = pingRound(gw.c_str(), r);
+      routerPings = routerPings || routerMs >= 0;
+      const bool hopClean = r[0] >= 0 && r[1] >= 0 && r[2] >= 0;
+      if (routerPings)
+        for (int x : r) hop.add(x);
+      int ping = pingRound("1.1.1.1", a);
+      const int* got = a;
+      if (ping < 0) {
+        ping = pingRound("8.8.8.8", b);
+        got = b;
+      }
+      int lost = 0, sent = 0;
+      if (hopClean || !routerPings)
+        for (int i = 0; i < 3; ++i) {
+          inet.add(got[i]);
+          ++sent;
+          lost += got[i] < 0;
+        }
+      bool viaTcp = false;
+      if (ping < 0) {
+        const int t = tcpReachMs(IPAddress(1, 1, 1, 1));
+        viaTcp = t >= 0;
+      }
+      const char* name = kNames[next++ % 6];
       IPAddress dns = WiFi.dnsIP(0);
       if (dns == IPAddress(0, 0, 0, 0)) dns = WiFi.gatewayIP();
-      int dnsMs = dnsQueryMs(dns, kNames[next++ % 6]);
-      if (dnsMs < 0) dnsMs = dnsQueryMs(dns, kNames[next++ % 6]);  // one retry with another name
+      int dnsMs = dnsQueryMs(dns, name);
+      if (dnsMs < 0) {  // one retry with another name
+        name = kNames[next++ % 6];
+        dnsMs = dnsQueryMs(dns, name);
+      }
+      int extMs = dnsQueryMs(IPAddress(1, 1, 1, 1), name);
+      if (extMs < 0) extMs = dnsQueryMs(IPAddress(9, 9, 9, 9), name);
+      ++rounds;
       edit([&](Snapshot& s) {
         s.checksRun = true;
-        s.internetOk = ping >= 0;
+        s.internetOk = ping >= 0 || viaTcp;
+        s.ipViaTcp = ping < 0 && viaTcp;
         s.pingMs = ping;
         s.dnsOk = dnsMs >= 0;
         s.dnsMs = dnsMs;
+        s.extDnsOk = extMs >= 0;
+        s.extDnsMs = extMs;
+        s.lossPct = inet.enough() ? inet.lossPct() : -1;
+        s.jitterMs = inet.jitterMs();
+        s.routerPingMs = routerMs;
+        s.routerLossPct = hop.enough() ? hop.lossPct() : -1;
+        s.rounds = rounds;
+        s.roundLost = lost;
+        s.roundSent = sent;
         s.checksAtMs = millis();
       });
     }
@@ -600,7 +667,7 @@ void begin() {
   // The router as time server first (works once it has internet time), then public pools.
   configTzTime(kTz, ROUTER_HOST, "pool.ntp.org", "time.cloudflare.com");
   xTaskCreatePinnedToCore(pollTask, "tr064", 12288, nullptr, 1, &g_pollTask, 0);
-  xTaskCreatePinnedToCore(checksTask, "checks", 6144, nullptr, 1, &g_checksTask, 0);
+  xTaskCreatePinnedToCore(checksTask, "checks", 8192, nullptr, 1, &g_checksTask, 0);
 }
 
 void stackFree(int& poll, int& checks) {
