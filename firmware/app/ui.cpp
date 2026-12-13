@@ -1106,13 +1106,14 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
 }
 
 void buildActions(lv_obj_t* scr) {
+  // Order: Reconnect, Guest Wi-Fi, Screensaver, Reboot router (the biggest step last, user 2026-12-13).
   // Reconnect drops everyone's internet for a few seconds: hold to confirm.
   lv_obj_t* a = actionCard(scr, 0, LV_SYMBOL_REFRESH, "Reconnect", "hold to re-dial", 1);
   makeHold(a, [] {
     if (S.cb.reconnect) S.cb.reconnect();
   });
   const bool pinSet = !S.st->rebootPin.empty();
-  lv_obj_t* b = actionCard(scr, 1, LV_SYMBOL_POWER, "Reboot router", pinSet ? "needs PIN" : "PIN not set", 2);
+  lv_obj_t* b = actionCard(scr, 3, LV_SYMBOL_POWER, "Reboot router", pinSet ? "needs PIN" : "PIN not set", 2);
   onClick(b, [](lv_event_t*) {
     if (S.st->rebootPin.empty()) toast("Set REBOOT_PIN in secrets.h to allow reboots");
     else {
@@ -1126,9 +1127,9 @@ void buildActions(lv_obj_t* scr) {
   else if (S.st->guestCount >= 0) snprintf(gs, sizeof gs, "on - %d connected", S.st->guestCount);
   else snprintf(gs, sizeof gs, "on");
   const bool guestOff = S.st->guestKnown && !S.st->guestOn;
-  lv_obj_t* g = actionCard(scr, 2, LV_SYMBOL_WIFI, "Guest Wi-Fi", gs, 0, S.st->guestKnown ? (guestOff ? 0 : 1) : -1);
+  lv_obj_t* g = actionCard(scr, 1, LV_SYMBOL_WIFI, "Guest Wi-Fi", gs, 0, S.st->guestKnown ? (guestOff ? 0 : 1) : -1);
   onClick(g, [](lv_event_t*) { go(Page::Actions, Sub::Guest); });
-  lv_obj_t* s = actionCard(scr, 3, LV_SYMBOL_EYE_CLOSE, "Screensaver", "show now", 0);
+  lv_obj_t* s = actionCard(scr, 2, LV_SYMBOL_EYE_CLOSE, "Screensaver", "show now", 0);
   onClick(s, [](lv_event_t*) {
     S.forcedSaver = true;
     S.power = Power::Saver;
