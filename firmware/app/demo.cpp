@@ -122,11 +122,20 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   g_st.verdict = "Everything is working: screen, router, line, internet and DNS.";
   g_st.checkedAt = "checked just now";
   h.latencyMs = 9;
+  h.status = "Internet online";
+  h.todo.clear();
+  h.todoHint.clear();
+  h.lossPct = 0.0;
+  h.dnsBad = false;
+  h.wifiDbm = -58;
+  h.wifiLevel = 0;
+  h.wifiWord = "strong";
   switch (g_demo) {
     case 2:
       h.mood = Mood::Meh;
       h.latencyMs = 180;
       h.moodSub = "Internet is slow - ping 180 ms";
+      h.status = "Working, a bit slow";
       h.saverStatus = "Slow - 180 ms";
       g_st.check[3] = Check::Warn;
       g_st.checkText[3] = "180 ms";
@@ -135,7 +144,11 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 3:
       h.mood = Mood::Worried;
       h.latencyMs = -1;
-      h.moodSub = "Router is fine, the line is not (Disconnected) - 3:12";
+      h.moodSub = "Router is fine, the line is not (Disconnected)";
+      h.status = "Line down since 14:29";
+      h.todo = "Check the DSL cable, then wait";
+      h.todoHint = "If it lasts, restart the router (Actions)";
+      h.lossPct = -1;
       h.saverStatus = "No internet - 3:12";
       g_st.check[2] = Check::Bad;
       g_st.checkText[2] = "Disconnected";
@@ -149,6 +162,13 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       h.title = "Weak Wi-Fi here";
       h.latencyMs = -1;
       h.moodSub = "Weak signal at this screen (-83 dBm). The router is probably fine.";
+      h.status = "This screen's Wi-Fi";
+      h.todo = "Move the screen closer to the router";
+      h.todoHint = "The rest of the network is probably fine";
+      h.wifiDbm = -83;
+      h.wifiLevel = 2;
+      h.wifiWord = "weak";
+      h.lossPct = -1;
       h.saverStatus = "Weak Wi-Fi here";
       break;
     case 5:
@@ -156,6 +176,10 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       h.latencyMs = -1;
       h.devices = h.radiosOn = -1;
       h.moodSub = "Last answer 0:42 ago";
+      h.status = "Router silent since 14:31";
+      h.todo = "Check that the router has power";
+      h.todoHint = "Lights on? If so, wait a minute";
+      h.lossPct = -1;
       h.saverStatus = "Router silent";
       g_st.check[1] = Check::Bad;
       g_st.checkText[1] = "no answer";
@@ -166,6 +190,8 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       h.mood = Mood::Rebooting;
       h.latencyMs = -1;
       h.moodSub = "Back in about 0:48";
+      h.status = "Router restarting";
+      h.lossPct = -1;
       h.saverStatus = "Rebooting...";
       g_st.check[1] = Check::Warn;
       g_st.checkText[1] = "restarting";
@@ -175,7 +201,11 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 7:
       h.mood = Mood::Worried;
       h.title = "Websites won't open";
-      h.moodSub = "Router's DNS fails (outside works). Restart router - 12:04";
+      h.moodSub = "Router DNS fails, outside DNS works";
+      h.status = "DNS failing since 12:04";
+      h.todo = "Restart the router";
+      h.todoHint = "Actions > Reboot router (PIN)";
+      h.dnsBad = true;
       h.saverStatus = "DNS failing - 12:04";
       g_st.check[4] = Check::Bad;
       g_st.checkText[4] = "router fails";
@@ -184,6 +214,8 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 8:
       h.mood = Mood::Meh;
       h.moodSub = "Some packets get lost (4.4 % in 5 min): calls may stutter";
+      h.status = "Working, a bit slow";
+      h.lossPct = 4.4;
       h.saverStatus = "Packet loss 4.4 %";
       g_st.check[3] = Check::Warn;
       g_st.checkText[3] = "4.4 % loss";
@@ -191,7 +223,7 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       break;
     default:
       h.mood = Mood::Happy;
-      h.moodSub = "DSL online - ping 9 ms - router up 2d 04h 17m";
+      h.moodSub = "DSL 113 / 41 \u00B7 router up 2d 04h";
       h.saverStatus = "Online  ·  9 ms";
       break;
   }

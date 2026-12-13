@@ -4,7 +4,7 @@
 // Built and run by build.py, which also turns the frames into PNGs.
 //
 // Usage: render <outdir> <scene>:<page>:<name>[:<frames>] ...
-//   scene  happy | slow | nointernet | weak | down | reboot
+//   scene  happy | slow | nointernet | weak | down | reboot | dns | loss, with -dark for the dark theme
 //   page   home | devices | diagnose | log | actions | guest | settings |
 //          speed | router | screen | saver
 //   frames >1 writes <name>_000.raw ... at 15 frames per second (for video)
@@ -90,13 +90,18 @@ int main(int argc, char** argv) {
       fprintf(stderr, "bad item: %s\n", argv[i]);
       return 2;
     }
+    // "<scene>-dark" draws the dark theme.
+    const size_t sl = strlen(scene);
+    const bool dark = sl > 5 && !strcmp(scene + sl - 5, "-dark");
+    if (dark) scene[sl - 5] = 0;
     const int s = demo::sceneFor(scene);
     if (s < 1) {
       fprintf(stderr, "unknown scene: %s\n", scene);
       return 2;
     }
-    if (s != g_scene) {
+    if (s != g_scene || dark != g_st.dark) {
       g_scene = s;
+      g_st.dark = dark;
       ui::rebuild();
     }
     if (!ui::showPage(page)) {

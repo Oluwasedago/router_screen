@@ -23,6 +23,13 @@ struct HomeData {
   std::string title;        // replaces the mood's own title when set ("Weak Wi-Fi here")
   std::string moodSub;      // line under the mood title (Home)
   std::string saverStatus;  // status pill on the screensaver
+  std::string status;       // short line above the title ("Internet online", "DNS failing since 12:04")
+  std::string todo, todoHint;  // fault: what to do ("Restart the router") and how; empty = show speed
+  double lossPct = -1;      // 5-min internet packet loss, -1 unknown
+  bool dnsBad = false;      // DNS fails: the Loss tile becomes a red DNS tile
+  int wifiDbm = 0;          // this screen's signal, 0 unknown
+  int wifiLevel = -1;       // model::Level of wifiDbm (0 good, 1 fair, 2 weak), -1 unknown
+  std::string wifiWord;     // "strong", "fair", "weak"
   int devices = -1;         // -1 unknown
   int latencyMs = -1;       // -1 unknown
   int radiosOn = -1, radiosTotal = -1;
