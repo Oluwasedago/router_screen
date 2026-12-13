@@ -87,7 +87,7 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   struct D { const char* n; const char* c; ui::DevIcon i; uint8_t s; bool away; };
   static const D devs[] = {
       {"Living room TV", "Wi-Fi - 192.168.178.40", ui::DevIcon::Monitor, 3, false},
-      {"Work laptop", "Wi-Fi - 192.168.178.41", ui::DevIcon::Monitor, 3, false},
+      {"Work-laptop-5C-2A-91-0F", "Wi-Fi - 192.168.178.41", ui::DevIcon::Monitor, 3, false},
       {"Ada's phone", "Wi-Fi - 192.168.178.42", ui::DevIcon::Tablet, 2, false},
       {"Kitchen tablet", "Wi-Fi - 192.168.178.43", ui::DevIcon::Tablet, 2, false},
       {"Desktop PC", "LAN - 192.168.178.20", ui::DevIcon::Monitor, 0, false},
@@ -111,6 +111,7 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   h.radiosOn = 4;
   h.radiosTotal = 4;
   h.title.clear();
+  h.screenLink = false;
   // Live-looking usage: a slow swell between light and busy.
   const double t = now / 1000.0;
   const bool idle = g_demo == 3 || g_demo == 5 || g_demo == 6 || g_demo == 7;
@@ -159,6 +160,7 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       break;
     case 4:
       h.mood = Mood::Worried;
+      h.screenLink = true;
       h.title = "Weak Wi-Fi here";
       h.latencyMs = -1;
       h.moodSub = "Weak signal at this screen (-83 dBm). The router is probably fine.";

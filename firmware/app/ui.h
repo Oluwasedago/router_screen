@@ -21,6 +21,7 @@ struct HomeData {
   double downBase = 100, upBase = 40;  // speed scale base (auto: max(line rate, peak))
   model::Mood mood = model::Mood::Happy;
   std::string title;        // replaces the mood's own title when set ("Weak Wi-Fi here")
+  bool screenLink = false;  // the fault is this screen's own Wi-Fi: amber, not red
   std::string moodSub;      // line under the mood title (Home)
   std::string saverStatus;  // status pill on the screensaver
   std::string status;       // short line above the title ("Internet online", "DNS failing since 12:04")

@@ -182,6 +182,14 @@ lv_obj_t* labelAt(lv_obj_t* parent, const lv_font_t* font, lv_color_t colour, co
   return l;
 }
 
+// One line, cut with "..." when too wide. LONG_DOT alone still wraps (at
+// hyphens too: "PC-66-61-83-F0-9A-FF") unless the height is one line.
+lv_obj_t* line1(lv_obj_t* parent, const lv_font_t* font, lv_color_t colour, const char* text, int x, int y, int w) {
+  lv_obj_t* l = labelAt(parent, font, colour, text, x, y, w);
+  lv_obj_set_height(l, lv_font_get_line_height(font));
+  return l;
+}
+
 // Content-width label that is cut with "..." only if wider than maxW. (LONG_DOT
 // on a content-width label collapses it to the dots: the "dashes" bug.)
 void fitLabel(lv_obj_t* l, int maxW) {
@@ -309,10 +317,19 @@ struct {
   model::Mood shownMood = model::Mood::Happy;
   bool haveMood = false;
   std::string shownTitle;
+  bool shownScreenLink = false;
   lv_obj_t* startDot[4] = {};
   lv_obj_t* startVal[4] = {};
   bool startBuilt = false;
 } S;
+
+// Mood colour for Home, saver and the Diagnose verdict: a fault that is only
+// this screen's own Wi-Fi shows amber, not red (the network is probably fine).
+lv_color_t homeColour(model::Mood m) {
+  const bool fault = m == model::Mood::Worried || m == model::Mood::Down;
+  if (fault && S.st && S.st->home.screenLink) return P.warn;
+  return moodColour(m);
+}
 
 void resetLive() {
   S.clock = S.face = S.strip = S.moodT = S.moodSub = S.saverStatus = S.saverPill = S.saverDot = S.brVal = S.pinDots = S.pinMsg = nullptr;
@@ -427,7 +444,7 @@ void drawFace(lv_obj_t* host, model::Mood m) {
   // runs its layout, which made every face draw at zero size.
   const int px = static_cast<int>(lv_obj_get_style_width(host, LV_PART_MAIN));
   const double k = px / 120.0;
-  const lv_color_t col = moodColour(m);
+  const lv_color_t col = homeColour(m);
   const int w = k < 1 ? 2 : static_cast<int>(lround(5 * k));
   const int bw = k < 1 ? 2 : static_cast<int>(lround(3.5 * k));
   const lv_font_t* sym = k < 1 ? &inter_12 : &inter_26b;
@@ -772,7 +789,7 @@ void buildHome(lv_obj_t* scr) {
   lv_obj_t* lo = card(home, 0, kLowY, kBodyW, kLowH);
   if (S.todoBuilt) {
     labelAt(lo, &inter_14, P.mut, "What to do", 16, 14);
-    S.todoT = labelAt(lo, &inter_18b, P.ink, d.todo.c_str(), 16, 40, kBodyW - 32);
+    S.todoT = line1(lo, &inter_18b, P.ink, d.todo.c_str(), 16, 40, kBodyW - 32);
     S.todoH = labelAt(lo, &inter_14, P.mut, d.todoHint.c_str(), 16, 76, kBodyW - 32);
     onClick(lo, [](lv_event_t*) { go(Page::Diagnose); });
     return;
@@ -806,13 +823,14 @@ void refreshHome() {
   if (S.todoH && strcmp(lv_label_get_text(S.todoH), d.todoHint.c_str()) != 0) lv_label_set_text(S.todoH, d.todoHint.c_str());
 
   const char* title = d.title.empty() ? moodTitle(d.mood) : d.title.c_str();
-  if (!S.haveMood || S.shownMood != d.mood || S.shownTitle != title) {
+  if (!S.haveMood || S.shownMood != d.mood || S.shownTitle != title || S.shownScreenLink != d.screenLink) {
     S.haveMood = true;
+    S.shownScreenLink = d.screenLink;
     S.shownMood = d.mood;
     S.shownTitle = title;
     drawFace(S.face, d.mood);
-    tint(S.strip, moodColour(d.mood));
-    lv_obj_set_style_text_color(S.moodStatus, moodColour(d.mood), 0);
+    tint(S.strip, homeColour(d.mood));
+    lv_obj_set_style_text_color(S.moodStatus, homeColour(d.mood), 0);
     // Large title, but step down a size rather than cut it ("Router not answering").
     const int maxW = lv_obj_get_style_width(S.moodT, LV_PART_MAIN);
     const lv_font_t* f = &inter_34b;
@@ -935,9 +953,9 @@ void buildDevices(lv_obj_t* scr) {
     lv_obj_set_style_radius(ic, 8, 0);
     lv_obj_center(label(ic, &lucide_16, d.blocked ? P.bad : P.ink, d.blocked ? IC_BAN : devSymbol(d.icon)));
     const int tw = colW - 46 - 30;
-    labelAt(c, &inter_14sb, P.ink, d.name.c_str(), 46, 4, tw);
+    line1(c, &inter_14sb, P.ink, d.name.c_str(), 46, 4, tw);
     const char* sub = d.blocked ? "internet blocked" : d.away ? "away" : !d.ip.empty() ? d.ip.c_str() : d.conn.c_str();
-    labelAt(c, &inter_12, d.blocked ? P.bad : P.mut, sub, 46, 23, tw);
+    line1(c, &inter_12, d.blocked ? P.bad : P.mut, sub, 46, 24, tw);
     if (!d.away && !d.blocked && d.signal > 0) {
       for (int b = 0; b < 3; ++b) {
         const int bh = 5 + 4 * b;
@@ -967,7 +985,7 @@ void buildDevice(lv_obj_t* scr) {
   fill(ic, P.track, LV_OPA_50);
   lv_obj_set_style_radius(ic, 12, 0);
   lv_obj_center(label(ic, &lucide_22, d->blocked ? P.bad : P.ink, d->blocked ? IC_BAN : devSymbol(d->icon)));
-  labelAt(c, &inter_18b, P.ink, d->name.c_str(), 74, 16, kBodyW - 74 - 14);
+  line1(c, &inter_18b, P.ink, d->name.c_str(), 74, 16, kBodyW - 74 - 14);
   std::string state = d->blocked ? "Internet blocked" : d->away ? "Not connected right now" : "Online";
   labelAt(c, &inter_14, d->blocked ? P.bad : d->away ? P.mut : P.ok, state.c_str(), 74, 44, kBodyW - 88);
   const char* sig[4] = {"-", "weak", "fair", "strong"};
@@ -1013,7 +1031,7 @@ void buildDiagnose(lv_obj_t* scr) {
   lv_obj_set_flex_flow(v, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(v, 2, 0);
   const bool fault = h.mood == model::Mood::Worried || h.mood == model::Mood::Down;
-  if (fault) tint(v, moodColour(h.mood));
+  if (fault) tint(v, homeColour(h.mood));
   label(v, &inter_18b, P.ink, h.title.empty() ? moodTitle(h.mood) : h.title.c_str());
   lv_obj_t* vt = label(v, &inter_14, P.mut, S.st->verdict.c_str());
   lv_obj_set_width(vt, kBodyW - 30);
@@ -1165,7 +1183,7 @@ void buildHistory(lv_obj_t* scr) {
 // ---- Outage log (Diagnose > Log) ----
 void buildLog(lv_obj_t* scr) {
   const State& st = *S.st;
-  labelAt(scr, &inter_12, P.mut, st.logSummary.c_str(), kBodyX + 2, kTop + 4, kBodyW - 120);
+  line1(scr, &inter_12, P.mut, st.logSummary.c_str(), kBodyX + 2, kTop + 4, kBodyW - 120);
   lv_obj_t* clr = pill(scr, 108, 26, P.s1, P.mut, "hold to clear", &inter_12);
   lv_obj_set_style_border_color(clr, P.line, 0);
   lv_obj_set_style_border_width(clr, 1, 0);
@@ -1424,7 +1442,7 @@ void buildGuest(lv_obj_t* scr) {
   lv_obj_t* c = card(scr, kBodyX, kTop, kBodyW, cardH);
   const int tw = kBodyW - 32 - tile - 8;
   labelAt(c, &inter_12, P.mut, "NETWORK NAME", 16, 22);
-  labelAt(c, &inter_18b, P.ink, st.guestSsid.c_str(), 16, 36, tw);
+  line1(c, &inter_18b, P.ink, st.guestSsid.c_str(), 16, 36, tw);
   labelAt(c, &inter_12, P.mut, "PASSWORD", 16, 94);
   lv_obj_t* pw = labelAt(c, &inter_18b, P.acc, st.guestPw.c_str(), 16, 108);
   lv_obj_set_width(pw, tw);
@@ -1772,6 +1790,7 @@ void buildSaver(lv_obj_t* scr) {
   if (S.power == Power::Off) return;
   const model::Mood m = S.st->home.mood;
   S.shownMood = m;
+  S.shownScreenLink = S.st->home.screenLink;
   S.haveMood = true;
 
   S.clock = label(scr, &inter_140l, lv_color_hex(0xF4F5F8), S.st->home.clock);
@@ -1796,7 +1815,7 @@ void buildSaver(lv_obj_t* scr) {
     drawFace(S.face, m);
   } else {
     lv_obj_set_size(S.saverDot, 10, 10);
-    fill(S.saverDot, moodColour(m));
+    fill(S.saverDot, homeColour(m));
     lv_obj_set_style_radius(S.saverDot, LV_RADIUS_CIRCLE, 0);
   }
   S.saverStatus = label(S.saverPill, &inter_18b, lv_color_hex(0xF4F5F8), S.st->home.saverStatus.c_str());
@@ -2001,7 +2020,7 @@ void refresh() {
   if (S.clock && strcmp(lv_label_get_text(S.clock), d.clock) != 0) lv_label_set_text(S.clock, d.clock);
 
   if (S.power != Power::Active) {
-    if (S.saverDot && (!S.haveMood || S.shownMood != d.mood)) S.needRebuild = true;
+    if (S.saverDot && (!S.haveMood || S.shownMood != d.mood || S.shownScreenLink != d.screenLink)) S.needRebuild = true;
     if (S.saverStatus && strcmp(lv_label_get_text(S.saverStatus), d.saverStatus.c_str()) != 0)
       lv_label_set_text(S.saverStatus, d.saverStatus.c_str());
     return;

@@ -215,6 +215,7 @@ void fillHomeExtras(ui::HomeData& h, uint32_t since, model::DnsState dstate, boo
     h.wifiWord.clear();
   }
   const bool screenTrouble = model::screenLink(g_n.wifiUp, g_n.rssi, g_n.lastRssi) != model::ScreenLink::Ok;
+  h.screenLink = screenTrouble && (h.mood == Mood::Worried || h.mood == Mood::Down);
   switch (h.mood) {
     case Mood::Happy: h.status = "Internet online"; break;
     case Mood::Meh: h.status = "Working, a bit slow"; break;
