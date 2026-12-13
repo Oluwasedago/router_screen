@@ -42,14 +42,14 @@ The poll task writes a snapshot under a mutex; the UI loop reads it and rebuilds
 | Every | Reads |
 |---|---|
 | 2 s | DeviceInfo (uptime), WAN status, online monitor rate |
-| 10 s | Ping 1.1.1.1 (8.8.8.8 fallback), raw DNS query to the router's DNS |
+| 10 s | Ping the router (3 echoes), ping 1.1.1.1 (8.8.8.8 fallback, then a TCP 443 connect for networks that block ping), the same name through the router's DNS and through 1.1.1.1 (9.9.9.9 fallback) |
 | 15 s | WLAN 1-4 state, associated stations (signal), guest count |
 | 30 s | Host list |
 | 120 s | Internet block state per device |
 
 ## Mood engine
 
-Five faces (happy, meh, worried, down, rebooting). A mood changes only after 3 consecutive samples agree. Failing DNS makes the mood worried ("Websites won't open") even when the ping is fine; lookups of 250 ms or more make it meh. The router counts as silent only after 3 failed polls in a row. When the screen's own Wi-Fi is the cause (off Wi-Fi, or below -78 dBm), Home shows "Weak Wi-Fi here" or "Screen off Wi-Fi" in amber instead of blaming the router.
+Five faces (happy, meh, worried, down, rebooting). A mood changes only after 3 consecutive samples agree. Loss and jitter come from the last 5 min of echoes (30 rounds, judged after 10): loss of 2.5 % or jitter of 30 ms makes the mood meh, loss of 10 % worried ("Heavy packet loss"). Internet echoes count only in rounds where the router answered all of its own, so loss on this screen's Wi-Fi is shown as Wi-Fi-hop loss and not blamed on the line. The DNS model (`model::dnsState`) tells a failing router DNS (outside DNS works: restart the router) from upstream DNS trouble. The router's DNS decides the mood, because the house uses it. Failing DNS makes the mood worried ("Websites won't open") even when the ping is fine; lookups of 250 ms or more make it meh. The router counts as silent only after 3 failed polls in a row. When the screen's own Wi-Fi is the cause (off Wi-Fi, or below -78 dBm), Home shows "Weak Wi-Fi here" or "Screen off Wi-Fi" in amber instead of blaming the router.
 
 ## Speed
 

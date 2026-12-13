@@ -80,6 +80,32 @@ ui::Device toDevice(const tr064::HostEntry& h) {
   return d;
 }
 
+std::string msOr(bool ok, int ms) { return ok ? std::to_string(ms) + " ms" : std::string("fails"); }
+
+std::string pctText(double p) {
+  char b[16];
+  snprintf(b, sizeof b, p < 10 ? "%.1f %%" : "%.0f %%", p);
+  return b;
+}
+
+// "9 ms, jitter 2 ms"; "no echo, TCP ok" when only TCP 443 gets through
+std::string pingText() {
+  if (!g_n.checksRun) return "not run yet";
+  if (g_n.ipViaTcp) return "no echo, TCP 443 ok";
+  if (!g_n.internetOk) return "no answer";
+  std::string t = std::to_string(g_n.pingMs) + " ms";
+  if (g_n.jitterMs >= 0) t += ", jitter " + std::to_string(g_n.jitterMs) + " ms";
+  return t;
+}
+
+// "0.0 %, Wi-Fi hop 0.0 %" (the hop is this screen's own link to the router)
+std::string lossText() {
+  if (g_n.lossPct < 0) return "measuring (" + std::to_string(g_n.rounds) + "/10)";
+  std::string t = pctText(g_n.lossPct);
+  if (g_n.routerLossPct >= 0) t += ", Wi-Fi hop " + pctText(g_n.routerLossPct);
+  return t;
+}
+
 void fillAbout() {
   const tr064::DeviceInfo& i = g_n.info;
   const bool have = g_n.everReached;
@@ -102,13 +128,15 @@ void fillAbout() {
       {"Usable speed", g_st.lineKnown && g_n.usableDnMbps > 1
                            ? std::to_string(g_st.lineDn) + "/" + std::to_string(g_st.lineUp) + " Mbit/s"
                            : std::string("not reported")},
-      {"Internet", g_n.haveWan ? g_n.wan.connectionStatus : "-"},
+      {"Internet", !g_n.haveWan ? std::string("-")
+                   : g_n.wan.connected() && g_n.wan.uptimeSeconds ? "up " + uptimeText(g_n.wan.uptimeSeconds)
+                                                                  : g_n.wan.connectionStatus},
       {"WAN address", g_n.externalIp.empty() ? "none" : g_n.externalIp},
       {"Router address", ROUTER_HOST},
       {"Wi-Fi", wifi},
-      {"Speed bars", "log scale to usable"},
-      {"Ping", !g_n.checksRun ? std::string("not run yet") : g_n.internetOk ? std::to_string(g_n.pingMs) + " ms (1.1.1.1)" : std::string("no answer")},
-      {"DNS", !g_n.checksRun ? std::string("not run yet") : g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms (router)" : std::string("no answer")},
+      {"Ping", pingText()},
+      {"Loss (5 min)", lossText()},
+      {"DNS router / 1.1.1.1", !g_n.checksRun ? std::string("not run yet") : msOr(g_n.dnsOk, g_n.dnsMs) + " / " + msOr(g_n.extDnsOk, g_n.extDnsMs)},
       {"Last answer", g_n.lastOkMs ? (ago < 5 ? std::string("just now") : std::to_string(ago) + " s ago") : "never"}};
 
   // Which access point: the router's own (its BSSIDs come over TR-064) or another one (the repeater)
@@ -204,11 +232,21 @@ void trackEvents(uint32_t now) {
   using evlog::Type;
   static bool prevRebooting = false;
   static uint32_t prevUptime = 0;
+  static bool prevWanUp = false;
+  static uint32_t prevWanUptime = 0;
   if (g_n.rebooting && !prevRebooting) evlog::instant(Type::RebootFromScreen);
   prevRebooting = g_n.rebooting;
   if (g_n.routerReachable && g_n.info.uptimeSeconds) {
-    if (prevUptime && g_n.info.uptimeSeconds + 10 < prevUptime) evlog::instant(Type::RouterRestart);
+    const bool restarted = prevUptime && g_n.info.uptimeSeconds + 10 < prevUptime;
+    if (restarted) evlog::instant(Type::RouterRestart);
     prevUptime = g_n.info.uptimeSeconds;
+    if (g_n.haveWan) {
+      const bool wanUpNow = g_n.wan.connected();
+      if (model::wanReconnected(prevWanUp, prevWanUptime, wanUpNow, g_n.wan.uptimeSeconds, restarted))
+        evlog::instant(Type::WanReconnect);
+      prevWanUp = wanUpNow;
+      prevWanUptime = g_n.wan.uptimeSeconds;
+    }
   }
   // Rules in model::eventConditions (host-tested): a weak screen link is the
   // screen's problem and is logged apart from the router's.
@@ -233,6 +271,8 @@ void trackEvents(uint32_t now) {
   // A return within a minute reopens the same event (model::OutageLog).
   evlog::track(Type::NoInternet, c.noInternet, now, 0);
   evlog::track(Type::DnsFail, c.dnsFail, now, 0);
+  // Loss is already a 5-min figure: no extra debounce.
+  evlog::track(Type::HeavyLoss, g_n.checksRun && g_n.internetOk && g_n.lossPct >= model::kBadLossPct, now, 0);
 }
 
 void fillLog() {
@@ -255,7 +295,8 @@ void fillLog() {
     } else {
       r.when = "time not known (no internet time yet)";
     }
-    const bool instant = e.type == Type::RouterRestart || e.type == Type::RebootFromScreen || e.type == Type::ScreenRestart;
+    const bool instant = e.type == Type::RouterRestart || e.type == Type::RebootFromScreen ||
+                         e.type == Type::ScreenRestart || e.type == Type::WanReconnect;
     r.open = e.open;
     r.severe = e.type == Type::LineDown || e.type == Type::NoInternet || e.type == Type::RouterSilent;
     uint32_t d = e.dur;
@@ -349,6 +390,8 @@ void applySnapshot(uint32_t now) {
     o.routerUptimeReset = g_n.uptimeReset;
     o.dnsOk = !g_n.checksRun || g_n.dnsOk;
     o.dnsMs = g_n.checksRun && g_n.dnsOk ? g_n.dnsMs : -1;
+    o.lossPct = g_n.checksRun && g_n.internetOk ? g_n.lossPct : -1;
+    o.jitterMs = g_n.checksRun && g_n.internetOk ? g_n.jitterMs : -1;
     h.mood = g_mood.update(o, now);
   }
   if (h.mood != g_prevMood) {
@@ -359,6 +402,15 @@ void applySnapshot(uint32_t now) {
   const bool o_radiosOff = g_n.haveWlan[0] && on == 0;
   const bool dnsDown = g_n.checksRun && g_n.internetOk && !g_n.dnsOk;
   const bool dnsSlow = g_n.checksRun && g_n.dnsOk && g_n.dnsMs >= model::MoodEngine::kMehDnsMs;
+  model::DnsInput dn;
+  dn.ran = g_n.checksRun;
+  dn.routerOk = g_n.dnsOk;
+  dn.routerMs = g_n.dnsMs;
+  dn.externalOk = g_n.extDnsOk;
+  dn.ipOk = g_n.internetOk;
+  const model::DnsState dstate = model::dnsState(dn);
+  const bool lossy = g_n.checksRun && g_n.internetOk && g_n.lossPct >= model::kMehLossPct;
+  const bool jittery = g_n.checksRun && g_n.internetOk && g_n.jitterMs >= model::kMehJitterMs;
   const uint32_t okAgo = g_n.lastOkMs ? (now - g_n.lastOkMs) / 1000 : 0;
   switch (h.mood) {
     case Mood::Happy: {
@@ -372,6 +424,12 @@ void applySnapshot(uint32_t now) {
       if (o_radiosOff) {
         h.moodSub = "Some Wi-Fi radios are off";
         h.saverStatus = "Wi-Fi radio off";
+      } else if (lossy) {
+        h.moodSub = "Some packets get lost (" + pctText(g_n.lossPct) + " in 5 min): calls may stutter";
+        h.saverStatus = "Packet loss " + pctText(g_n.lossPct);
+      } else if (jittery && !(g_n.pingMs >= model::MoodEngine::kMehLatencyMs) && !dnsSlow) {
+        h.moodSub = "Unsteady connection - jitter " + std::to_string(g_n.jitterMs) + " ms";
+        h.saverStatus = "Unsteady - jitter " + std::to_string(g_n.jitterMs) + " ms";
       } else if (dnsSlow && !(g_n.internetOk && g_n.pingMs >= model::MoodEngine::kMehLatencyMs)) {
         h.moodSub = "Name lookups are slow (DNS " + std::to_string(g_n.dnsMs) + " ms): websites open late";
         h.saverStatus = "Slow DNS - " + std::to_string(g_n.dnsMs) + " ms";
@@ -383,8 +441,16 @@ void applySnapshot(uint32_t now) {
     case Mood::Worried:
       if (up && dnsDown) {  // the internet answers, names do not
         h.title = "Websites won't open";
-        h.moodSub = "DNS lookups fail; the internet itself is fine - " + mmss(since);
+        h.moodSub = dstate == model::DnsState::RouterBroken
+                        ? "Router's DNS fails (outside works). Restart router - " + mmss(since)
+                        : "DNS fails, also outside the house; internet is fine - " + mmss(since);
         h.saverStatus = "DNS failing - " + mmss(since);
+        break;
+      }
+      if (up && g_n.checksRun && g_n.internetOk && g_n.lossPct >= model::kBadLossPct) {
+        h.title = "Heavy packet loss";
+        h.moodSub = pctText(g_n.lossPct) + " of packets lost in 5 min: calls and games break up";
+        h.saverStatus = "Packet loss " + pctText(g_n.lossPct);
         break;
       }
       if (up)  // line up but pings fail
@@ -442,6 +508,8 @@ void applySnapshot(uint32_t now) {
   di.internetMs = measured && g_n.internetOk ? g_n.pingMs : -1;
   di.dnsOk = measured ? g_n.dnsOk : up;
   di.dnsMs = measured && g_n.dnsOk ? g_n.dnsMs : -1;
+  di.lossPct = measured && g_n.internetOk ? g_n.lossPct : -1;
+  di.jitterMs = measured && g_n.internetOk ? g_n.jitterMs : -1;
   const model::DiagnoseResult dr = model::diagnose(di);
   for (int i = 0; i < 5; ++i) g_st.check[i] = dr.node[i];
   g_st.checkText[0] = g_n.wifiUp ? "Wi-Fi OK" : "no Wi-Fi";
@@ -461,8 +529,14 @@ void applySnapshot(uint32_t now) {
       g_st.check[3] = g_st.check[4] = Check::Unknown;
       g_st.checkText[3] = g_st.checkText[4] = "checking...";
     } else {
-      g_st.checkText[3] = g_n.internetOk ? std::to_string(g_n.pingMs) + " ms" : "no answer";
-      g_st.checkText[4] = g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms" : "no answer";
+      g_st.checkText[3] = !g_n.internetOk ? std::string("no answer")
+                          : g_n.ipViaTcp ? std::string("TCP only")
+                          : lossy        ? pctText(g_n.lossPct) + " loss"
+                          : jittery      ? "jitter " + std::to_string(g_n.jitterMs) + " ms"
+                                         : std::to_string(g_n.pingMs) + " ms";
+      g_st.checkText[4] = g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms"
+                          : dstate == model::DnsState::RouterBroken ? std::string("router fails")
+                                                                     : std::string("no answer");
     }
   }
   switch (dr.verdict) {
@@ -479,11 +553,18 @@ void applySnapshot(uint32_t now) {
                      "if it stays down, call your provider.";
       break;
     case model::Verdict::Slow:
-      g_st.verdict = "Everything works, but the internet answers slowly. Heavy use in the house, or a busy line.";
+      g_st.verdict = jittery && g_n.pingMs < model::kSlowInternetMs
+                         ? "Everything works, but reply times jump around (jitter). Video calls may stutter; often heavy use in the house."
+                         : "Everything works, but the internet answers slowly. Heavy use in the house, or a busy line.";
+      break;
+    case model::Verdict::Lossy:
+      g_st.verdict = "The internet works, but " + pctText(g_n.lossPct) +
+                     " of packets get lost. If it stays, try Reconnect; if the line keeps losing, call your provider.";
       break;
     case model::Verdict::DnsDown:
-      g_st.verdict = "The internet answers, but name lookups (DNS) fail, so websites will not open. "
-                     "Try Reconnect; if it stays, restart the router.";
+      g_st.verdict = dstate == model::DnsState::RouterBroken
+                         ? "The internet answers and outside DNS works, but the router's DNS fails, so websites will not open. Restart the router."
+                         : "The internet answers, but name lookups fail, also outside the house: provider DNS trouble or filtering. Try Reconnect.";
       break;
     default:
       g_st.verdict = measured && !g_n.internetOk && up
@@ -553,7 +634,7 @@ void logStatus(uint32_t now) {
   if (now - last < 5000) return;
   last = now;
   Serial.printf("wifi=%d ip=%s rssi=%d time=%d | router=%d last=%s auth_failed=%d model='%s' fw='%s' up=%lus | "
-                "wan=%s link=%s %lu/%lu | rate=%d %.2f/%.2f | hosts=%u wlan=%d%d%d%d guest_pw=%d guests=%d sta=%u | ping=%d dns=%d | mood=%s polls=%lu | %s\n",
+                "wan=%s link=%s %lu/%lu | rate=%d %.2f/%.2f | hosts=%u wlan=%d%d%d%d guest_pw=%d guests=%d sta=%u | ping=%d dns=%d ext=%d tcp=%d gw=%d loss=%.1f hop=%.1f jit=%d | mood=%s polls=%lu | %s\n",
                 g_n.wifiUp, g_n.ip.c_str(), g_n.rssi, g_n.timeValid, g_n.routerReachable,
                 tr064::resultName(g_n.lastResult), g_n.authFailed, g_n.info.modelName.c_str(),
                 g_n.info.softwareVersion.c_str(), static_cast<unsigned long>(g_n.info.uptimeSeconds),
@@ -564,7 +645,8 @@ void logStatus(uint32_t now) {
                 static_cast<unsigned>(g_n.hosts.size()), g_n.haveWlan[0], g_n.haveWlan[1], g_n.haveWlan[2],
                 g_n.haveWlan[3], g_n.haveGuestPw, g_n.guestCount, static_cast<unsigned>(g_n.stations.size()),
                 g_n.checksRun && g_n.internetOk ? g_n.pingMs : -1, g_n.checksRun && g_n.dnsOk ? g_n.dnsMs : -1,
-                model::moodName(g_st.home.mood),
+                g_n.extDnsOk ? g_n.extDnsMs : -1, g_n.ipViaTcp, g_n.routerPingMs, g_n.lossPct, g_n.routerLossPct,
+                g_n.jitterMs, model::moodName(g_st.home.mood),
                 static_cast<unsigned long>(g_n.polls), memText(true).c_str());
 }
 std::string memText(bool full) {

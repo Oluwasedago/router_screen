@@ -8,7 +8,7 @@
 
 namespace demo {
 
-const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns"};
+const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns", "loss"};
 
 int sceneFor(const char* name) {
   for (int i = 0; i < kSceneCount; ++i)
@@ -122,12 +122,19 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 7:
       h.mood = Mood::Worried;
       h.title = "Websites won't open";
-      h.moodSub = "DNS lookups fail; the internet itself is fine - 12:04";
+      h.moodSub = "Router's DNS fails (outside works). Restart router - 12:04";
       h.saverStatus = "DNS failing - 12:04";
       g_st.check[4] = Check::Bad;
-      g_st.checkText[4] = "no answer";
-      g_st.verdict = "The internet answers, but name lookups (DNS) fail, so websites will not open. "
-                     "Try Reconnect; if it stays, restart the router.";
+      g_st.checkText[4] = "router fails";
+      g_st.verdict = "The internet answers and outside DNS works, but the router's DNS fails, so websites will not open. Restart the router.";
+      break;
+    case 8:
+      h.mood = Mood::Meh;
+      h.moodSub = "Some packets get lost (4.4 % in 5 min): calls may stutter";
+      h.saverStatus = "Packet loss 4.4 %";
+      g_st.check[3] = Check::Warn;
+      g_st.checkText[3] = "4.4 % loss";
+      g_st.verdict = "The internet works, but 4.4 % of packets get lost. If it stays, try Reconnect; if the line keeps losing, call your provider.";
       break;
     default:
       h.mood = Mood::Happy;
@@ -139,8 +146,8 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   g_st.aboutRouter = {{"Model", "FRITZ!Box 5690 Pro"}, {"Firmware", "8.03"}, {"Uptime", "2d 04h 17m"},
                       {"Line", "DSL Up, max 140/44"}, {"Usable speed", "113/41 Mbit/s"},
                       {"Internet", "Connected"}, {"WAN address", "203.0.113.24"}, {"Router address", "192.168.178.1"},
-                      {"Wi-Fi", "Home Wi-Fi + guest"}, {"Speed bars", "log scale to usable"},
-                      {"Ping", "9 ms (1.1.1.1)"}, {"DNS", "11 ms (router)"}, {"Last answer", "just now"}};
+                      {"Wi-Fi", "Home Wi-Fi + guest"}, {"Ping", "9 ms, jitter 2 ms"},
+                      {"Loss (5 min)", "0.0 %, Wi-Fi hop 0.0 %"}, {"DNS router / 1.1.1.1", "11 ms / 14 ms"}, {"Last answer", "just now"}};
   g_st.aboutScreen = {{"Board", "Waveshare 3.5\" -C"}, {"Firmware", "v0.4"},
                       {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm via repeater"}, {"Time source", "NTP - synced"},
                       {"Running for", "3d 02h 41m"}, {"Backlight", std::to_string(g_st.brightness) + " %"},

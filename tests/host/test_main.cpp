@@ -683,6 +683,90 @@ void testRatings() {
   CHECK(model::rateSignal(model::kWeakDbm - 1).level == Level::Bad);
 }
 
+void testPingWindowAndDns() {
+  model::PingWindow w;
+  CHECK(w.jitterMs() == -1);
+  CHECK(!w.enough());
+  for (int i = 0; i < 29; ++i) w.add(10);
+  CHECK(!w.enough());
+  w.add(-1);
+  CHECK(w.enough());
+  CHECK(std::fabs(w.lossPct() - 100.0 / 30) < 0.01);
+  CHECK(w.jitterMs() == 0);
+  model::PingWindow j;  // 10, 30, 10, 30: every step 20 ms
+  for (int i = 0; i < 4; ++i) j.add(i % 2 ? 30 : 10);
+  CHECK(j.jitterMs() == 20);
+  j.add(-1);
+  j.add(100);  // a gap breaks the pair: no 30->100 step
+  CHECK(j.jitterMs() == 20);
+  model::PingWindow r;  // ring keeps the newest 90
+  for (int i = 0; i < 90; ++i) r.add(-1);
+  for (int i = 0; i < 90; ++i) r.add(5);
+  CHECK(r.count() == 90);
+  CHECK(r.lossPct() == 0);
+  r.add(-1);
+  CHECK(std::fabs(r.lossPct() - 100.0 / 90) < 0.01);
+
+  using model::DnsState;
+  model::DnsInput d;
+  CHECK(model::dnsState(d) == DnsState::Unknown);
+  d.ran = true;
+  d.routerMs = 12;
+  CHECK(model::dnsState(d) == DnsState::Healthy);
+  d.routerMs = 250;
+  CHECK(model::dnsState(d) == DnsState::RouterSlow);
+  d.routerOk = false;
+  CHECK(model::dnsState(d) == DnsState::RouterBroken);
+  d.externalOk = false;
+  CHECK(model::dnsState(d) == DnsState::UpstreamBroken);
+  d.ipOk = false;
+  CHECK(model::dnsState(d) == DnsState::NoInternet);
+  d.routerOk = true;  // names from the router's cache, no IP: still no internet
+  CHECK(model::dnsState(d) == DnsState::NoInternet);
+  d.ipOk = true;
+  d.routerMs = 20;
+  CHECK(model::dnsState(d) == DnsState::ExternalBlocked);
+
+  using model::Mood;
+  model::Observation o;
+  o.routerReachable = o.wanUp = true;
+  o.latencyMs = 10;
+  CHECK(model::MoodEngine::classify(o) == Mood::Happy);
+  o.lossPct = 2.4;
+  CHECK(model::MoodEngine::classify(o) == Mood::Happy);
+  o.lossPct = 2.5;
+  CHECK(model::MoodEngine::classify(o) == Mood::Meh);
+  o.lossPct = 10;
+  CHECK(model::MoodEngine::classify(o) == Mood::Worried);
+  o.lossPct = 0;
+  o.jitterMs = 30;
+  CHECK(model::MoodEngine::classify(o) == Mood::Meh);
+  o.jitterMs = 3;
+  o.dnsOk = false;  // DNS failure is never hidden by good numbers
+  CHECK(model::MoodEngine::classify(o) == Mood::Worried);
+
+  model::DiagnoseInput di;
+  di.internetMs = 10;
+  di.dnsMs = 10;
+  di.lossPct = 5;
+  model::DiagnoseResult dr = model::diagnose(di);
+  CHECK(dr.verdict == model::Verdict::Lossy);
+  CHECK(dr.node[static_cast<int>(model::Node::Internet)] == model::Check::Warn);
+  di.lossPct = 12;
+  dr = model::diagnose(di);
+  CHECK(dr.node[static_cast<int>(model::Node::Internet)] == model::Check::Bad);
+  di.lossPct = 0;
+  di.jitterMs = 40;
+  CHECK(model::diagnose(di).verdict == model::Verdict::Slow);
+  // WAN reconnect seen only through its uptime
+  CHECK(model::wanReconnected(true, 86000, true, 12, false));
+  CHECK(!model::wanReconnected(true, 86000, true, 12, true));    // the router restarted
+  CHECK(!model::wanReconnected(false, 86000, true, 12, false));  // the outage was seen
+  CHECK(!model::wanReconnected(true, 100, true, 98, false));     // clock jitter, not a reconnect
+  CHECK(!model::wanReconnected(true, 100, true, 102, false));
+  CHECK(std::string(model::eventName(model::EventType::WanReconnect, 0)) == "Internet reconnected");
+}
+
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -698,6 +782,7 @@ int main(int argc, char** argv) {
   testOutageLog();
   testApHop();
   testRatings();
+  testPingWindowAndDns();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

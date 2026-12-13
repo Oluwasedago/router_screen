@@ -6,7 +6,7 @@
 
 namespace demo {
 
-constexpr int kSceneCount = 8;
+constexpr int kSceneCount = 9;
 extern const char* const kScenes[kSceneCount];  // 0 = "off" (live data)
 
 // Scene index for a name ("happy", "slow", "nointernet", "weak", "down",
