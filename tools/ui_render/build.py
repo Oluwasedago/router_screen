@@ -76,7 +76,8 @@ def main():
             list(ex.map(sh, fjobs))
     srcs = [os.path.join(HERE, "render.cpp"), os.path.join(FW, "app", "ui.cpp"), os.path.join(FW, "app", "demo.cpp"),
             os.path.join(FW, "lib", "model", "src", "model.cpp"),
-            os.path.join(FW, "lib", "model", "src", "history.cpp")] + fobjs
+            os.path.join(FW, "lib", "model", "src", "history.cpp"),
+            os.path.join(FW, "lib", "model", "src", "device_kind.cpp")] + fobjs
     # One archive keeps the link command short (Windows limits its length).
     lib = os.path.join(build, "liblvgl.a")
     objs = glob.glob(os.path.join(build, "*.o"))

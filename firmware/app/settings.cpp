@@ -15,7 +15,7 @@ void load(ui::State& s) {
   if (!p.begin("screen", true)) return;
   s.brightness = p.getInt("bright", s.brightness);
   s.smileys = p.getBool("smileys", s.smileys);
-  s.dark = p.getBool("dark", s.dark);
+  s.dark = p.getBool("alwaysdark", s.dark);  // new key 2026-12-14: light by day for everyone, dark at night
   s.clockSaver = p.getBool("clocksav", s.clockSaver);
   s.autoDim = p.getBool("autodim", s.autoDim);
   s.nightOn = p.getBool("night", s.nightOn);
@@ -42,7 +42,7 @@ void saveIfDue(const ui::State& s, uint32_t nowMs) {
   if (!p.begin("screen", false)) return;
   p.putInt("bright", s.brightness);
   p.putBool("smileys", s.smileys);
-  p.putBool("dark", s.dark);
+  p.putBool("alwaysdark", s.dark);
   p.putBool("clocksav", s.clockSaver);
   p.putBool("autodim", s.autoDim);
   p.putBool("night", s.nightOn);

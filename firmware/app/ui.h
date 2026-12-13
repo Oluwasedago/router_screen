@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "device_kind.h"
 #include "history.h"
 #include "model.h"
 
@@ -38,7 +39,7 @@ struct HomeData {
   int minuteOfDay = -1;  // for the night window; -1 unknown
 };
 
-enum class DevIcon : uint8_t { Monitor, Tablet, Wifi, Drive, Loop, Bell, Tint, Plug };
+using DevIcon = model::DeviceKind;  // guessed from the name (model::guessKind)
 struct Device {
   std::string name;
   std::string conn;

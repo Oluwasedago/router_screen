@@ -18,6 +18,7 @@
 #include "history.h"
 #include "rtc_codec.h"
 #include "chime.h"
+#include "device_kind.h"
 #include "outage_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
@@ -923,6 +924,32 @@ void testChime() {
   CHECK(model::inQuietHours(-1, 22 * 60, 7 * 60));  // clock unknown: quiet
   CHECK(!model::inQuietHours(3 * 60, 0, 0));        // empty window
 }
+void testDeviceKind() {
+  using model::DeviceKind;
+  using model::guessKind;
+  CHECK(guessKind("Carlos-laptop", true) == DeviceKind::Laptop);  // type word beats "arlo"
+  CHECK(guessKind("Jonas-PC", false) == DeviceKind::Computer);    // "nas" only as a whole word
+  CHECK(guessKind("PC-66-61-83-F0-9A-FF", false) == DeviceKind::Computer);
+  CHECK(guessKind("DESKTOP-4KQ1", false) == DeviceKind::Computer);
+  CHECK(guessKind("Galaxy-S23", true) == DeviceKind::Phone);
+  CHECK(guessKind("Galaxy-Tab-S8", true) == DeviceKind::Tablet);
+  CHECK(guessKind("iPad", true) == DeviceKind::Tablet);
+  CHECK(guessKind("MacBook-Pro", true) == DeviceKind::Laptop);
+  CHECK(guessKind("LGwebOSTV", true) == DeviceKind::Tv);
+  CHECK(guessKind("Samsung-Washer", true) == DeviceKind::Plug);
+  CHECK(guessKind("Nintendo-Switch", true) == DeviceKind::Console);
+  CHECK(guessKind("Sonos-Kitchen", true) == DeviceKind::Speaker);
+  CHECK(guessKind("NAS", false) == DeviceKind::Server);
+  CHECK(guessKind("Hue-Bridge", false) == DeviceKind::Light);
+  CHECK(guessKind("FRITZ-Repeater-2400", true) == DeviceKind::Network);
+  CHECK(guessKind("HP-OfficeJet", true) == DeviceKind::Printer);
+  CHECK(guessKind("esp32s3-74612C", true) == DeviceKind::Plug);
+  CHECK(guessKind("Ring-Doorbell", true) == DeviceKind::Bell);
+  CHECK(guessKind("Epcot", false) == DeviceKind::Computer);  // no "pc" inside a word
+  CHECK(guessKind("", true) == DeviceKind::Phone);           // nothing known: Wi-Fi = phone
+  CHECK(guessKind("192.168.178.50", false) == DeviceKind::Computer);
+}
+
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -942,6 +969,7 @@ int main(int argc, char** argv) {
   testHistory();
   testRtcCodec();
   testChime();
+  testDeviceKind();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

@@ -77,7 +77,7 @@ ui::Device toDevice(const tr064::HostEntry& h) {
   const bool wifi = h.interfaceType.find("802.11") != std::string::npos;
   d.conn = wifi ? "Wi-Fi" : (h.interfaceType == "Ethernet" ? "LAN" : h.interfaceType);
   if (!h.ipAddress.empty()) d.conn += " - " + h.ipAddress;
-  d.icon = wifi ? ui::DevIcon::Tablet : ui::DevIcon::Monitor;
+  d.icon = model::guessKind(h.hostName, wifi);
   d.signal = wifi && h.active ? barsFor(h.macAddress) : 0;
   d.away = !h.active;
   d.ip = h.ipAddress;

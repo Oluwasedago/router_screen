@@ -50,7 +50,7 @@ Make 'inter_18b' 18 'Bold' $text -Symbols
 Make 'inter_22b' 22 'Bold' $text -Symbols
 Make 'inter_26b' 26 'Bold' $text -Symbols
 Make 'inter_34b' 34 'Bold' $text -Symbols
-Make 'inter_140l' 140 'Light' '0x30-0x3A'
+Make 'inter_168sb' 168 'SemiBold' '0x30-0x3A'  # saver clock: heavy enough to read across a room
 # lucide.ttf has layout tables lv_font_conv cannot read: copy it without them.
 $lucideSub = Join-Path $Work 'lucide-sub.ttf'
 python (Join-Path $PSScriptRoot 'strip_layout.py') $lucide $lucideSub

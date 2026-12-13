@@ -21,7 +21,7 @@ LV_FONT_DECLARE(inter_18b)
 LV_FONT_DECLARE(inter_22b)
 LV_FONT_DECLARE(inter_26b)
 LV_FONT_DECLARE(inter_34b)
-LV_FONT_DECLARE(inter_140l)
+LV_FONT_DECLARE(inter_168sb)
 LV_FONT_DECLARE(lucide_16)
 LV_FONT_DECLARE(lucide_22)
 
@@ -318,6 +318,13 @@ struct {
   bool haveMood = false;
   std::string shownTitle;
   bool shownScreenLink = false;
+  // Diagnose motion: a dot runs along the chain to the first link that fails,
+  // failing cards breathe. Driven from S.now in refresh(), so it keeps its
+  // phase across the rebuild after every check and needs no LVGL anims.
+  lv_obj_t* diagDot = nullptr;
+  lv_obj_t* diagPulse[5] = {};
+  int diagX0 = 0, diagX1 = 0;
+  bool diagReveal = false;  // cards slide in once on entering the page or Run again
   lv_obj_t* startDot[4] = {};
   lv_obj_t* startVal[4] = {};
   bool startBuilt = false;
@@ -340,6 +347,8 @@ void resetLive() {
   for (int i = 0; i < 4; ++i) S.tile[i] = S.tileName[i] = S.tileVal[i] = S.tileUnit[i] = nullptr;
   S.moodStatus = S.tileDbm = S.todoT = S.todoH = nullptr;
   S.dnsTile = false;
+  S.diagDot = nullptr;
+  for (auto& c : S.diagPulse) c = nullptr;
   for (auto& c : S.startDot) c = nullptr;
   for (auto& c : S.startVal) c = nullptr;
   S.haveMood = false;
@@ -521,6 +530,7 @@ bool routerOff() {
 
 // ---- Navigation ----
 void go(Page p, Sub s = Sub::None) {
+  if (p == Page::Diagnose && s == Sub::None && (S.page != p || S.sub != s)) S.diagReveal = true;
   S.page = p;
   S.sub = s;
   S.needRebuild = true;
@@ -531,25 +541,29 @@ void go(Page p, Sub s = Sub::None) {
 const char* const kPages[5] = {"Home", "Devices", "Diagnose", "Actions", "Settings"};
 const char* const kRailIcons[5] = {IC_HOME, IC_DEVICES, IC_PULSE, IC_POWER, IC_SLIDERS};
 
-// Icons only (design: 56 px rail; the active page sits on an accent tint).
+// Icon with its name under it (user, 2026-12-14: names make it easier to use);
+// the active page sits on an accent tint.
 void buildRail(lv_obj_t* scr) {
   lv_obj_t* rail = box(scr, 0, 0, kRail, kH);
   fill(rail, P.rail);
   lv_obj_set_style_border_side(rail, LV_BORDER_SIDE_RIGHT, 0);
   lv_obj_set_style_border_color(rail, P.line, 0);
   lv_obj_set_style_border_width(rail, 1, 0);
-  const int top = 8, h = (kH - 16) / 5;
+  const int top = 6, h = (kH - 12) / 5;  // 61
   for (int i = 0; i < 5; ++i) {
     const bool on = static_cast<int>(S.page) == i;
     lv_obj_t* b = box(rail, 0, top + i * h, kRail - 1, h);
     onClick(b, [](lv_event_t* e) { go(static_cast<Page>(fromUser(e))); }, asUser(i));
     if (on) {
-      lv_obj_t* pad = box(b, (kRail - 1 - 44) / 2, (h - 44) / 2, 44, 44);
+      lv_obj_t* pad = box(b, 2, 3, kRail - 5, h - 6);
       fill(pad, P.acc, P.dark ? 41 : 31);
       lv_obj_set_style_radius(pad, 12, 0);
     }
-    lv_obj_t* icon = label(b, &lucide_22, on ? P.acc : P.railink, kRailIcons[i]);
-    lv_obj_center(icon);
+    const lv_color_t col = on ? P.acc : P.railink;
+    lv_obj_t* icon = label(b, &lucide_22, col, kRailIcons[i]);
+    lv_obj_align(icon, LV_ALIGN_CENTER, 0, -8);
+    lv_obj_t* name = label(b, &inter_12, col, kPages[i]);
+    lv_obj_align(name, LV_ALIGN_CENTER, 0, 15);
   }
 }
 
@@ -882,20 +896,27 @@ void refreshHome() {
 }
 
 // ---- Devices ----
-// Design: 10 per page in 2 columns (5 rows of 46 px), name and address, away
-// dimmed, a blocked device tinted red with a "ban" icon and the words.
-constexpr int kDevPerPage = 10;
+// 12 per page in 2 columns (6 rows of 40 px), small type: it is only a list
+// until a row is tapped (user, 2026-12-14). Name and address, away dimmed, a
+// blocked device tinted red with a "ban" icon and the words.
+constexpr int kDevPerPage = 12;
 constexpr int kDevRows = kDevPerPage / 2;
 
 const char* devSymbol(DevIcon i) {
   switch (i) {
-    case DevIcon::Monitor: return IC_LAPTOP;
-    case DevIcon::Tablet: return IC_PHONE;
-    case DevIcon::Wifi: return IC_WIFI;
-    case DevIcon::Drive: return IC_PRINTER;
-    case DevIcon::Loop: return IC_GAMEPAD;
+    case DevIcon::Phone: return IC_PHONE;
+    case DevIcon::Tablet: return IC_TABLET;
+    case DevIcon::Laptop: return IC_LAPTOP;
+    case DevIcon::Computer: return IC_MONITOR;
+    case DevIcon::Tv: return IC_TV;
+    case DevIcon::Console: return IC_GAMEPAD;
+    case DevIcon::Printer: return IC_PRINTER;
+    case DevIcon::Speaker: return IC_SPEAKER;
+    case DevIcon::Camera: return IC_VIDEO;
+    case DevIcon::Light: return IC_BULB;
+    case DevIcon::Network: return IC_ROUTER;
+    case DevIcon::Server: return IC_SERVER;
     case DevIcon::Bell: return IC_BELL;
-    case DevIcon::Tint: return IC_BULB;
     default: return IC_PLUG;
   }
 }
@@ -928,7 +949,7 @@ void buildDevices(lv_obj_t* scr) {
     });
   }
 
-  constexpr int y0 = 36, gap = 6, rowH = 46;
+  constexpr int y0 = 34, gap = 5, rowH = 40;
   const int colW = (kBodyW - 8) / 2;
   lv_obj_t* grid = box(scr, kBodyX, y0, kBodyW, kDevRows * rowH + (kDevRows - 1) * gap);
   lv_obj_add_flag(grid, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
@@ -948,14 +969,14 @@ void buildDevices(lv_obj_t* scr) {
       S.selIp = S.st->devices[i].ip;
       go(Page::Devices, Sub::Device);
     }, asUser(static_cast<int>(all[idx] - S.st->devices.data())));
-    lv_obj_t* ic = box(c, 8, (rowH - 2 - 30) / 2, 30, 30);
+    lv_obj_t* ic = box(c, 6, (rowH - 2 - 26) / 2, 26, 26);
     fill(ic, d.blocked ? P.bad : P.s2, d.blocked ? 40 : LV_OPA_COVER);
-    lv_obj_set_style_radius(ic, 8, 0);
+    lv_obj_set_style_radius(ic, 7, 0);
     lv_obj_center(label(ic, &lucide_16, d.blocked ? P.bad : P.ink, d.blocked ? IC_BAN : devSymbol(d.icon)));
-    const int tw = colW - 46 - 30;
-    line1(c, &inter_14sb, P.ink, d.name.c_str(), 46, 4, tw);
+    const int tw = colW - 39 - 28;
+    line1(c, &inter_12, P.ink, d.name.c_str(), 39, 3, tw);
     const char* sub = d.blocked ? "internet blocked" : d.away ? "away" : !d.ip.empty() ? d.ip.c_str() : d.conn.c_str();
-    line1(c, &inter_12, d.blocked ? P.bad : P.mut, sub, 46, 24, tw);
+    line1(c, &inter_12, d.blocked ? P.bad : P.mut, sub, 39, 19, tw);
     if (!d.away && !d.blocked && d.signal > 0) {
       for (int b = 0; b < 3; ++b) {
         const int bh = 5 + 4 * b;
@@ -1045,6 +1066,41 @@ void buildDiagnose(lv_obj_t* scr) {
   const int nodeW = (kBodyW - 4 * gap) / 5;
   const int btnY = kBodyBottom - btnH;
   const int ny = vEnd + (btnY - vEnd - nodeH) / 2;
+  const bool reveal = S.diagReveal;
+  S.diagReveal = false;
+
+  // The chain above the cards: a track from Screen to DNS with a dot per link
+  // in its state colour; the moving dot runs to the first link not known good.
+  int reach = 0;
+  while (reach < 4 && (S.st->check[reach] == model::Check::Ok || S.st->check[reach] == model::Check::Warn)) ++reach;
+  const int ty = vEnd + (ny - vEnd) / 2;
+  auto cx = [&](int i) { return kBodyX + i * (nodeW + gap) + nodeW / 2; };
+  if (ny - vEnd >= 10) {
+    lv_obj_t* tr = box(scr, cx(0), ty - 1, cx(4) - cx(0), 2);
+    fill(tr, P.track);
+    if (reach > 0) {
+      lv_obj_t* ok = box(scr, cx(0), ty - 1, cx(reach) - cx(0), 2);
+      fill(ok, P.ok, P.dark ? 160 : 140);
+    }
+    for (int i = 0; i < 5; ++i) {
+      const model::Check c = S.st->check[i];
+      const lv_color_t col = c == model::Check::Ok ? P.ok : c == model::Check::Warn ? P.warn
+                           : c == model::Check::Bad ? P.bad : P.mut;
+      lv_obj_t* d = box(scr, cx(i) - 4, ty - 4, 8, 8);
+      fill(d, col);
+      lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    }
+    if (reach > 0) {
+      S.diagDot = box(scr, cx(0) - 5, ty - 5, 10, 10);
+      fill(S.diagDot, P.acc);
+      lv_obj_set_style_radius(S.diagDot, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_border_color(S.diagDot, P.bg, 0);
+      lv_obj_set_style_border_width(S.diagDot, 2, 0);
+      S.diagX0 = cx(0) - 5;
+      S.diagX1 = cx(reach) - 5;
+    }
+  }
+
   for (int i = 0; i < 5; ++i) {
     const model::Check c = S.st->check[i];
     lv_color_t col = P.ok;
@@ -1057,7 +1113,29 @@ void buildDiagnose(lv_obj_t* scr) {
     }
     lv_obj_t* n = card(scr, kBodyX + i * (nodeW + gap), ny, nodeW, nodeH, 10);
     if (c == model::Check::Bad || c == model::Check::Warn) tint(n, col);
-    if (c == model::Check::Unknown) lv_obj_set_style_opa(n, 150, 0);
+    const int opa = c == model::Check::Unknown ? 150 : 255;
+    if (c == model::Check::Unknown) lv_obj_set_style_opa(n, opa, 0);
+    if (c == model::Check::Bad) {
+      S.diagPulse[i] = n;
+      lv_obj_set_style_border_width(n, 2, 0);
+    }
+    if (reveal) {  // one after another, left to right, like the checks themselves
+      lv_obj_set_style_opa(n, 0, 0);
+      lv_obj_set_style_translate_y(n, 12, 0);
+      lv_anim_t a;
+      lv_anim_init(&a);
+      lv_anim_set_var(&a, n);
+      lv_anim_set_values(&a, 0, opa);
+      lv_anim_set_delay(&a, 60 + i * 90);
+      lv_anim_set_duration(&a, 260);
+      lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+      lv_anim_set_exec_cb(&a, [](void* o, int32_t v) {
+        auto* obj = static_cast<lv_obj_t*>(o);
+        lv_obj_set_style_opa(obj, static_cast<lv_opa_t>(v), 0);
+        lv_obj_set_style_translate_y(obj, 12 - 12 * std::min<int32_t>(v, 255) / 255, 0);
+      });
+      lv_anim_start(&a);
+    }
     lv_obj_t* ic = label(n, &lucide_22, c == model::Check::Ok ? P.ink : col, icons[i]);
     lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 10);
     lv_obj_t* nm = label(n, &inter_14sb, P.ink, names[i]);
@@ -1066,6 +1144,7 @@ void buildDiagnose(lv_obj_t* scr) {
     lv_obj_set_width(tx, nodeW - 8);
     lv_obj_set_style_text_align(tx, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(tx, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(tx, lv_font_get_line_height(&inter_12));  // one line: "Disconnected" wrapped into the pill
     lv_obj_align(tx, LV_ALIGN_TOP_MID, 0, 60);
     lv_obj_t* p = pill(n, 44, 22, col, col, word, &inter_12);
     lv_obj_set_style_bg_opa(p, P.dark ? 46 : 36, 0);
@@ -1090,6 +1169,8 @@ void buildDiagnose(lv_obj_t* scr) {
   snprintf(lb, sizeof lb, "%d events", static_cast<int>(S.st->logRows.size()));
   onClick(btn(1, "Log", lb, false), [](lv_event_t*) { go(Page::Diagnose, Sub::Log); });
   onClick(btn(2, "Run again", S.st->checkedAt.c_str(), true), [](lv_event_t*) {
+    S.diagReveal = true;
+    S.needRebuild = true;
     if (S.cb.rerunChecks) S.cb.rerunChecks();
   });
 }
@@ -1665,12 +1746,12 @@ void buildSettings(lv_obj_t* scr) {
 
   int y = by + 54;
   settingRow(scr, x0, y, colW, LV_SYMBOL_IMAGE, "Smileys", &st.smileys);
-  settingRow(scr, x0, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Dark theme", &st.dark);
+  settingRow(scr, x0, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Always dark", &st.dark);
   settingRow(scr, x0, y + 74, colW, LV_SYMBOL_LOOP, "Clock saver", &st.clockSaver);
   saverRow(scr, x0, y + 111, colW);
   y = kTop + 16;
   settingRow(scr, x1, y, colW, LV_SYMBOL_DOWN, "Auto-dim", &st.autoDim);
-  settingRow(scr, x1, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Night window", &st.nightOn);
+  settingRow(scr, x1, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Dark at night", &st.nightOn);
   settingRow(scr, x1, y + 74, colW, LV_SYMBOL_BELL, "Wake on alert", &st.wakeAlert);
   soundRow(scr, x1, y + 111, colW);
   settingRow(scr, x1, y + 148, colW, LV_SYMBOL_MUTE, "Quiet 22-07", &st.chimeQuiet);
@@ -1783,8 +1864,9 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale,
 }
 
 // ---- Screensaver ----
-// A calm bedside clock: Inter Light 140 (tabular digits, so it never jiggles),
-// the date, and one status line with the mood face. Always dark.
+// A bedside clock to read across the room (user, 2026-12-14): Inter SemiBold
+// 168 (tabular digits, so it never jiggles), the date, and the mood face with
+// the status as big as the space allows. Always dark.
 void buildSaver(lv_obj_t* scr) {
   fill(scr, lv_color_hex(0x000000));  // always dark, also in the light theme (approved fix)
   if (S.power == Power::Off) return;
@@ -1793,33 +1875,37 @@ void buildSaver(lv_obj_t* scr) {
   S.shownScreenLink = S.st->home.screenLink;
   S.haveMood = true;
 
-  S.clock = label(scr, &inter_140l, lv_color_hex(0xF4F5F8), S.st->home.clock);
+  S.clock = label(scr, &inter_168sb, lv_color_hex(0xF4F5F8), S.st->home.clock);
   lv_obj_set_style_text_letter_space(S.clock, -4, 0);
-  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, 22);
+  lv_obj_align(S.clock, LV_ALIGN_TOP_MID, 0, 6);
 
   lv_obj_t* date = label(scr, &inter_18b, lv_color_hex(0xA3A9B8), S.st->dateText.c_str());
   fitLabel(date, kW - 40);
-  lv_obj_align(date, LV_ALIGN_TOP_MID, 0, 206);
+  lv_obj_align(date, LV_ALIGN_TOP_MID, 0, 158);
 
   // status: face (or a dot with smileys off) + text, centred as one row
   S.saverPill = plain(scr);
   lv_obj_set_size(S.saverPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(S.saverPill, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(S.saverPill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(S.saverPill, 12, 0);
-  lv_obj_align(S.saverPill, LV_ALIGN_TOP_MID, 0, 246);
+  lv_obj_set_style_pad_column(S.saverPill, 16, 0);
+  lv_obj_align(S.saverPill, LV_ALIGN_BOTTOM_MID, 0, -12);
   S.saverDot = plain(S.saverPill);  // refresh() watches it for mood changes
   if (S.st->smileys) {
-    lv_obj_set_size(S.saverDot, 34, 34);
+    lv_obj_set_size(S.saverDot, 92, 92);
     S.face = S.saverDot;
     drawFace(S.face, m);
   } else {
-    lv_obj_set_size(S.saverDot, 10, 10);
+    lv_obj_set_size(S.saverDot, 28, 28);
     fill(S.saverDot, homeColour(m));
     lv_obj_set_style_radius(S.saverDot, LV_RADIUS_CIRCLE, 0);
   }
-  S.saverStatus = label(S.saverPill, &inter_18b, lv_color_hex(0xF4F5F8), S.st->home.saverStatus.c_str());
-  fitLabel(S.saverStatus, kW - 80);
+  const int maxW = kW - lv_obj_get_style_width(S.saverDot, LV_PART_MAIN) - 16 - 24;
+  const char* txt = S.st->home.saverStatus.c_str();
+  lv_point_t sz;
+  lv_text_get_size(&sz, txt, &inter_34b, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  S.saverStatus = label(S.saverPill, sz.x <= maxW ? &inter_34b : &inter_26b, lv_color_hex(0xF4F5F8), txt);
+  fitLabel(S.saverStatus, maxW);
 }
 bool inNight() {
   const int m = S.st->home.minuteOfDay;
@@ -2009,6 +2095,31 @@ bool showingDiagnose() { return S.power == Power::Active && S.page == Page::Diag
 bool showingHistory() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::History; }
 bool showingLog() { return S.power == Power::Active && S.page == Page::Diagnose && S.sub == Sub::Log; }
 
+// Diagnose motion (see S.diagDot). Positions are whole pixels and the breathing
+// border steps in 16ths, so LVGL only redraws when something really moved.
+void animDiagnose() {
+  if (S.diagDot) {
+    constexpr uint32_t kTrip = 1400, kPause = 500;
+    const uint32_t t = S.now % (kTrip + kPause);
+    const int span = S.diagX1 - S.diagX0;
+    int x = S.diagX1;
+    lv_opa_t o = LV_OPA_TRANSP;
+    if (t < kTrip) {
+      const double f = static_cast<double>(t) / kTrip;
+      const double e = f < 0.5 ? 2 * f * f : 1 - 2 * (1 - f) * (1 - f);  // ease in-out
+      x = S.diagX0 + static_cast<int>(lround(span * e));
+      o = f > 0.85 ? static_cast<lv_opa_t>(255 * (1 - f) / 0.15) : LV_OPA_COVER;
+    }
+    if (lv_obj_get_x(S.diagDot) != x) lv_obj_set_x(S.diagDot, x);
+    o = static_cast<lv_opa_t>(o & 0xF0);
+    if (lv_obj_get_style_opa(S.diagDot, LV_PART_MAIN) != o) lv_obj_set_style_opa(S.diagDot, o, 0);
+  }
+  const double ph = 0.5 + 0.5 * std::sin(S.now * (2 * 3.14159265 / 1600.0));
+  const lv_opa_t bo = static_cast<lv_opa_t>((90 + static_cast<int>(165 * ph)) & 0xF0);
+  for (lv_obj_t* n : S.diagPulse)
+    if (n && lv_obj_get_style_border_opa(n, LV_PART_MAIN) != bo) lv_obj_set_style_border_opa(n, bo, 0);
+}
+
 void refresh() {
   State& st = *S.st;
   const HomeData& d = st.home;
@@ -2021,10 +2132,11 @@ void refresh() {
 
   if (S.power != Power::Active) {
     if (S.saverDot && (!S.haveMood || S.shownMood != d.mood || S.shownScreenLink != d.screenLink)) S.needRebuild = true;
-    if (S.saverStatus && strcmp(lv_label_get_text(S.saverStatus), d.saverStatus.c_str()) != 0)
-      lv_label_set_text(S.saverStatus, d.saverStatus.c_str());
+    // New text: rebuild, so the font size is picked again for its width.
+    if (S.saverStatus && strcmp(lv_label_get_text(S.saverStatus), d.saverStatus.c_str()) != 0) S.needRebuild = true;
     return;
   }
+  animDiagnose();
   if (S.page != Page::Home || !S.strip) return;
   refreshHome();
 }

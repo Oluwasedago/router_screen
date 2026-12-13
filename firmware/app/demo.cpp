@@ -84,23 +84,27 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   g_st.lineKnown = true;
   g_st.lineDn = 113;
   g_st.lineUp = 41;
-  struct D { const char* n; const char* c; ui::DevIcon i; uint8_t s; bool away; };
+  struct D { const char* n; const char* c; uint8_t s; bool away; };
   static const D devs[] = {
-      {"Living room TV", "Wi-Fi - 192.168.178.40", ui::DevIcon::Monitor, 3, false},
-      {"Work-laptop-5C-2A-91-0F", "Wi-Fi - 192.168.178.41", ui::DevIcon::Monitor, 3, false},
-      {"Ada's phone", "Wi-Fi - 192.168.178.42", ui::DevIcon::Tablet, 2, false},
-      {"Kitchen tablet", "Wi-Fi - 192.168.178.43", ui::DevIcon::Tablet, 2, false},
-      {"Desktop PC", "LAN - 192.168.178.20", ui::DevIcon::Monitor, 0, false},
-      {"Repeater", "LAN - 192.168.178.32", ui::DevIcon::Wifi, 0, false},
-      {"Printer", "Wi-Fi - 192.168.178.44", ui::DevIcon::Drive, 1, false},
-      {"Router screen", "Wi-Fi - 192.168.178.22", ui::DevIcon::Monitor, 3, false},
-      {"Doorbell", "Wi-Fi - 192.168.178.45", ui::DevIcon::Bell, 2, false},
-      {"Smart plug", "Wi-Fi - 192.168.178.46", ui::DevIcon::Plug, 1, false},
-      {"Game console", "LAN - 192.168.178.21", ui::DevIcon::Loop, 0, true},
-      {"Old phone", "Wi-Fi", ui::DevIcon::Tablet, 0, true}};
+      {"Living room TV", "Wi-Fi - 192.168.178.40", 3, false},
+      {"Work-laptop-5C-2A-91-0F", "Wi-Fi - 192.168.178.41", 3, false},
+      {"Ada's phone", "Wi-Fi - 192.168.178.42", 2, false},
+      {"Kitchen tablet", "Wi-Fi - 192.168.178.43", 2, false},
+      {"Desktop PC", "LAN - 192.168.178.20", 0, false},
+      {"Repeater", "LAN - 192.168.178.32", 0, false},
+      {"Printer", "Wi-Fi - 192.168.178.44", 1, false},
+      {"Router screen", "Wi-Fi - 192.168.178.22", 3, false},
+      {"Doorbell", "Wi-Fi - 192.168.178.45", 2, false},
+      {"Smart plug", "Wi-Fi - 192.168.178.46", 1, false},
+      {"Sonos-Kitchen", "Wi-Fi - 192.168.178.47", 2, false},
+      {"Galaxy-S23", "Wi-Fi - 192.168.178.48", 3, false},
+      {"Hue-Bridge", "LAN - 192.168.178.23", 0, false},
+      {"NAS", "LAN - 192.168.178.24", 0, false},
+      {"Game console", "LAN - 192.168.178.21", 0, true},
+      {"Old phone", "Wi-Fi", 0, true}};
   g_st.devices.clear();
   for (const auto& d : devs) {
-    ui::Device x{d.n, d.c, d.i, d.s, d.away};
+    ui::Device x{d.n, d.c, model::guessKind(d.n, d.c[0] == 'W'), d.s, d.away};
     const char* ip = strstr(d.c, "192.");
     x.ip = ip ? ip : "";
     x.blocked = !strcmp(d.n, "Game console");
