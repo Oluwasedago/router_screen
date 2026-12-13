@@ -124,6 +124,29 @@ enum class ScreenLink { Ok, Joining, Off, Weak };
 // lastRssi: signal while last connected, 0 = never connected since boot.
 ScreenLink screenLink(bool wifiUp, int rssi, int lastRssi);
 
+// ---- Leaving an access point that leads nowhere -----------------------------
+
+// A repeater can keep a strong link to the screen while its own link to the
+// router is broken (seen 2026-12-13: -47 dBm to the repeater, router silent).
+// Signal alone never shows that. Rule: the router silent for kSilentMs on a
+// good link (not weak, no reboot running) -> join another access point and
+// avoid this one for kAvoidMs. At most one hop per kHopEveryMs, so a router
+// that is really off does not make the screen bounce.
+class ApHop {
+ public:
+  static constexpr uint32_t kSilentMs = 60000;
+  static constexpr uint32_t kHopEveryMs = 300000;
+  static constexpr uint32_t kAvoidMs = 600000;
+  // Call once per poll. silentOnGoodLink: Wi-Fi up, signal not weak, router
+  // not answering (no login refusal), no reboot running. True: hop now.
+  bool update(bool silentOnGoodLink, uint32_t nowMs);
+
+ private:
+  uint32_t silentSince_ = 0;
+  uint32_t lastHop_ = 0;
+  bool hopped_ = false;
+};
+
 // ---- Outage conditions (what the outage log tracks) -------------------------
 
 struct EventInput {
@@ -143,5 +166,24 @@ struct EventConditions {
 // never logged as the router's. Nothing is logged before the router was first
 // reached (joining Wi-Fi at start-up is not an outage).
 EventConditions eventConditions(const EventInput& in);
+
+// ---- Health ratings for the About screen -------------------------------------
+
+// A word and a colour next to a raw value, so "41 C" or "75 KB" reads as good
+// or bad at a glance. Thresholds:
+//  - Chip temp (ESP32-S3 die sensor, about +-3 C): normal below 65 C, warm
+//    65-79 C, hot from 80 C. It idles at 34-40 C on the desk (2026-12-13).
+//  - Memory (internal RAM, which Wi-Fi and the TCP stack need): good from
+//    40 KB free, low 20-39 KB, very low under 20 KB. A low point under 10 KB
+//    since start also makes it "low" (sends failed at 0 KB on 2026-12-13).
+//  - Wi-Fi signal: strong from -67 dBm, fair down to kWeakDbm, weak below it.
+enum class Level : uint8_t { Good, Fair, Bad };
+struct Rating {
+  Level level;
+  const char* word;
+};
+Rating rateTemp(float celsius);
+Rating rateMemory(unsigned freeKb, unsigned lowestKb);
+Rating rateSignal(int dbm);
 
 }  // namespace model

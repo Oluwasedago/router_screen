@@ -61,6 +61,7 @@ struct WlanStation {
 
 struct WlanInfo {
   std::string ssid, status;
+  std::string bssid;  // the router's MAC for this network (NewBSSID), may be empty
   bool enabled = false;
   int channel = 0;
 };

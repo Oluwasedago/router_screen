@@ -5,7 +5,16 @@
 #define LV_COLOR_DEPTH 16
 
 // Use the C library heap (internal RAM, then PSRAM via the ESP32 allocator).
+// On the board, LVGL's many small objects go to PSRAM (app/lv_mem_psram.c).
+// With the C library they landed in internal RAM (the framework keeps every
+// allocation under 4 KB there) and starved Wi-Fi of buffers: "could not send
+// data: 12" and 0 KB internal free were seen on 2026-12-13. The PC renderer
+// keeps the C library.
+#if defined(ESP_PLATFORM)
+#define LV_USE_STDLIB_MALLOC LV_STDLIB_CUSTOM
+#else
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_CLIB
+#endif
 #define LV_USE_STDLIB_STRING LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 

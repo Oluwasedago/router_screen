@@ -111,21 +111,83 @@ void fillAbout() {
       {"DNS", !g_n.checksRun ? std::string("not run yet") : g_n.dnsOk ? std::to_string(g_n.dnsMs) + " ms (router)" : std::string("no answer")},
       {"Last answer", g_n.lastOkMs ? (ago < 5 ? std::string("just now") : std::to_string(ago) + " s ago") : "never"}};
 
-  char rssi[24];
-  snprintf(rssi, sizeof rssi, "%d dBm", g_n.rssi);
+  // Which access point: the router's own (its BSSIDs come over TR-064) or another one (the repeater)
+  std::string via;
+  bool known = false;
+  for (int i = 0; i < 3; ++i)
+    if (g_n.haveWlan[i] && !g_n.wlan[i].bssid.empty()) {
+      known = true;
+      if (strcasecmp(g_n.wlan[i].bssid.c_str(), g_n.bssid.c_str()) == 0) via = "router";
+    }
+  if (known && via.empty() && !g_n.bssid.empty()) via = "repeater";
+  char rssi[40];
+  snprintf(rssi, sizeof rssi, "%d dBm%s%s", g_n.rssi, via.empty() ? "" : " via ", via.c_str());
+  char temp[16];
+  const float tc = temperatureRead();
+  snprintf(temp, sizeof temp, "%.0f C", tc);
   g_st.aboutScreen = {{"Board", "Waveshare 3.5\" -C"},
                       {"Firmware", FW_VERSION},
                       {"Address", g_n.wifiUp ? g_n.ip : "not connected"},
                       {"Wi-Fi signal", g_n.wifiUp ? rssi : "-"},
                       {"Time source", g_n.timeValid ? "NTP - synced" : "none yet (no internet)"},
-                      {"Power", "USB-C - 5 V"},
+                      {"Running for", uptimeText(millis() / 1000)},
                       {"Backlight", std::to_string(g_st.brightness) + " %"},
                       {"Screensaver", "after " + (g_st.saverAfterS < 60 ? std::to_string(g_st.saverAfterS) + " s" : std::to_string(g_st.saverAfterS / 60) + " min") +
                                      (g_st.clockSaver ? ", clock stays on" : ", then screen off")},
-                      {"Polling", "every 2 s"},
+                      {"Chip temp", temp},
                       {"Last start", g_restart},
                       {"Memory", memText()},
                       {"Router login", g_n.authFailed ? "REFUSED" : (g_n.everReached ? "ok" : "not yet")}};
+  // Good / fair / bad next to the hardware values (thresholds in model.h)
+  auto r = [](model::Rating x) { return std::make_pair(static_cast<int8_t>(x.level), std::string(x.word)); };
+  const std::pair<int8_t, std::string> none{-1, ""};
+  const model::Rating mem = model::rateMemory(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
+                                              heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
+  g_st.aboutScreenRate = {none, none, none, g_n.wifiUp ? r(model::rateSignal(g_n.rssi)) : none, none, none,
+                          none, none, r(model::rateTemp(tc)), none, r(mem), none};
+}
+
+// ---- Start-up screen steps (Screen is set by main) ----
+void updateStartup(uint32_t now) {
+  if (!g_st.starting) return;
+  auto set = [](int i, int lvl, const std::string& t) {
+    g_st.startLevel[i] = static_cast<int8_t>(lvl);
+    g_st.startText[i] = t;
+  };
+  char b[48];
+  if (g_n.wifiUp) {
+    const model::Rating sig = model::rateSignal(g_n.rssi);
+    snprintf(b, sizeof b, "%d dBm, %s", g_n.rssi, sig.word);
+    set(1, static_cast<int>(sig.level), b);
+  } else {
+    set(1, -1, "joining...");
+  }
+  if (g_n.authFailed) set(2, 2, "login refused");
+  else if (g_n.everReached) set(2, 0, g_n.info.modelName.empty() ? "answering" : g_n.info.modelName);
+  else if (!g_n.wifiUp) set(2, -1, "waiting for Wi-Fi");
+  else if (g_n.polls >= 3) set(2, 2, "not answering");
+  else set(2, -1, "connecting...");
+  if (g_n.checksRun && g_n.internetOk && g_n.dnsOk) {
+    snprintf(b, sizeof b, "online, %d ms", g_n.pingMs);
+    set(3, 0, b);
+  } else if (g_n.checksRun && g_n.internetOk) {
+    set(3, 1, "online, DNS not answering");
+  } else if (g_n.checksRun) {
+    set(3, 2, "no answer");
+  } else {
+    set(3, -1, g_n.wifiUp ? "checking..." : "waiting for Wi-Fi");
+  }
+  // Leave 1.5 s after every step has a result, or after 30 s whatever the
+  // state (Home then shows the real problem).
+  static uint32_t doneAt = 0;
+  bool done = true;
+  for (int i = 0; i < 4; ++i) done = done && g_st.startLevel[i] >= 0;
+  if (done && !doneAt) doneAt = now;
+  if ((doneAt && now - doneAt >= 1500) || now >= 30000) {
+    g_st.starting = false;
+    Serial.printf("start-up screen done after %.1f s: wifi=%s router=%s internet=%s\n", now / 1000.0,
+                  g_st.startText[1].c_str(), g_st.startText[2].c_str(), g_st.startText[3].c_str());
+  }
 }
 
 
@@ -515,8 +577,9 @@ std::string memText(bool full) {
   } else {
     int poll = -1, checks = -1;
     net::stackFree(poll, checks);
-    snprintf(b, sizeof b, "heap=%uK min=%uK psram=%uK stack_free tr064=%d checks=%d loop=%u", heap, minHeap, psram,
-             poll, checks, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    snprintf(b, sizeof b, "heap=%uK min=%uK psram=%uK stack_free tr064=%d checks=%d loop=%u temp=%.0fC ap=%s", heap,
+             minHeap, psram, poll, checks, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), temperatureRead(),
+             g_n.bssid.c_str());
   }
   return b;
 }
@@ -530,7 +593,11 @@ void setRestart(const std::string& text) { g_restart = text; }
 void update(uint32_t now, bool live, double& tgtDn, double& tgtUp) {
   g_n = net::snapshot();
   updateClock();
-  if (!live) return;
+  if (!live) {
+    g_st.starting = false;  // demo mode: no start-up checklist
+    return;
+  }
+  updateStartup(now);
   applySnapshot(now);
   tgtDn = g_tgtDn;
   tgtUp = g_tgtUp;

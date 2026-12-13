@@ -311,6 +311,9 @@ void setup() {
     settings::changed();
   };
   g_st.rebootPin = REBOOT_PIN;
+  g_st.starting = true;  // start-up checklist until Wi-Fi, router and internet are known
+  g_st.startLevel[0] = (disp && touch) ? 0 : 1;
+  g_st.startText[0] = !disp ? "display FAILED" : touch ? "display and touch ok" : "touch not found";
   ui::begin(&g_st, cb);
   Serial.printf("router_screen app %s: display %s, touch %s, buffers %s, started by %s\n", FW_VERSION,
                 disp ? "ok" : "FAILED", touch ? "ok" : "not found", (b1 && b2) ? "ok" : "FAILED", why);

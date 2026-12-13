@@ -450,6 +450,20 @@ static void testScreenLinkAndEvents() {
   CHECK(c.screenWifi && !c.routerSilent && !c.lineDown && !c.noInternet);
 }
 
+static void testApHop() {
+  model::ApHop h;
+  CHECK(!h.update(true, 1000));
+  CHECK(!h.update(true, 60000));   // silent 59 s
+  CHECK(h.update(true, 61001));    // silent 60 s on a good link: hop
+  CHECK(!h.update(true, 62000));   // the count starts again
+  CHECK(!h.update(true, 200000));  // silent again, but within 5 min of the hop
+  CHECK(h.update(true, 361001));   // 5 min after the last hop
+  CHECK(!h.update(false, 370000)); // router answers: reset
+  CHECK(!h.update(true, 400000));
+  CHECK(!h.update(true, 459000));
+  CHECK(h.update(true, 700000));   // silent long enough and 5 min passed
+}
+
 static void testOutageLog() {
   using model::EventType;
   using model::OutageLog;
@@ -651,6 +665,24 @@ static void testAgainstMock(const std::string& host, int port) {
   CHECK(di.uptimeSeconds <= 2);
 }
 
+void testRatings() {
+  using model::Level;
+  CHECK(model::rateTemp(36).level == Level::Good);
+  CHECK(model::rateTemp(64.9f).level == Level::Good);
+  CHECK(model::rateTemp(65).level == Level::Fair);
+  CHECK(model::rateTemp(80).level == Level::Bad);
+  CHECK(model::rateMemory(75, 60).level == Level::Good);
+  CHECK(model::rateMemory(40, 10).level == Level::Good);
+  CHECK(model::rateMemory(39, 30).level == Level::Fair);
+  CHECK(model::rateMemory(75, 0).level == Level::Fair);   // dipped to 0 since start
+  CHECK(model::rateMemory(19, 19).level == Level::Bad);
+  CHECK(model::rateSignal(-47).level == Level::Good);
+  CHECK(model::rateSignal(-67).level == Level::Good);
+  CHECK(model::rateSignal(-70).level == Level::Fair);
+  CHECK(model::rateSignal(model::kWeakDbm).level == Level::Fair);
+  CHECK(model::rateSignal(model::kWeakDbm - 1).level == Level::Bad);
+}
+
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -664,6 +696,8 @@ int main(int argc, char** argv) {
   testMoodDns();
   testScreenLinkAndEvents();
   testOutageLog();
+  testApHop();
+  testRatings();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

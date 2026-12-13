@@ -142,10 +142,19 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
                       {"Wi-Fi", "Home Wi-Fi + guest"}, {"Speed bars", "log scale to usable"},
                       {"Ping", "9 ms (1.1.1.1)"}, {"DNS", "11 ms (router)"}, {"Last answer", "just now"}};
   g_st.aboutScreen = {{"Board", "Waveshare 3.5\" -C"}, {"Firmware", "v0.4"},
-                      {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm"}, {"Time source", "NTP - synced"},
-                      {"Power", "USB-C - 5 V"}, {"Backlight", std::to_string(g_st.brightness) + " %"},
-                      {"Screensaver", "after 30 s, clock stays on"}, {"Polling", "every 2 s"},
+                      {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm via repeater"}, {"Time source", "NTP - synced"},
+                      {"Running for", "3d 02h 41m"}, {"Backlight", std::to_string(g_st.brightness) + " %"},
+                      {"Screensaver", "after 30 s, clock stays on"}, {"Chip temp", "41 C"},
                       {"Last start", "power on or RST"}, {"Memory", "142 KB free (low 118)"}, {"Router login", "ok"}};
+  const std::pair<int8_t, std::string> none{-1, ""};
+  g_st.aboutScreenRate = {none, none, none, {0, "strong"}, none, none, none, none, {0, "normal"}, none, {0, "good"}, none};
+  // Start-up checklist (page "start"): mid-way, two steps still working
+  const char* startText[4] = {"display and touch ok", "-31 dBm, strong", "FRITZ!Box 5690 Pro", "checking..."};
+  const int8_t startLevel[4] = {0, 0, 0, -1};
+  for (int i = 0; i < 4; ++i) {
+    g_st.startText[i] = startText[i];
+    g_st.startLevel[i] = startLevel[i];
+  }
   g_st.logRows = {{"Sat 12 Dec  18:54:10", "Internet line down", "6 min 12 s", false, true},
                   {"Sat 12 Dec  18:47:55", "Router restarted", "", false, false},
                   {"Sat 12 Dec  16:20:31", "Screen Wi-Fi too weak", "48 s", false, false},

@@ -204,4 +204,38 @@ EventConditions eventConditions(const EventInput& in) {
   return c;
 }
 
+bool ApHop::update(bool silentOnGoodLink, uint32_t nowMs) {
+  if (!silentOnGoodLink) {
+    silentSince_ = 0;
+    return false;
+  }
+  if (!silentSince_) silentSince_ = nowMs ? nowMs : 1;
+  if (nowMs - silentSince_ < kSilentMs) return false;
+  if (hopped_ && nowMs - lastHop_ < kHopEveryMs) return false;
+  hopped_ = true;
+  lastHop_ = nowMs;
+  silentSince_ = 0;
+  return true;
+}
+
+// ---- Health ratings ----------------------------------------------------------
+
+Rating rateTemp(float c) {
+  if (c >= 80) return {Level::Bad, "hot"};
+  if (c >= 65) return {Level::Fair, "warm"};
+  return {Level::Good, "normal"};
+}
+
+Rating rateMemory(unsigned freeKb, unsigned lowestKb) {
+  if (freeKb < 20) return {Level::Bad, "very low"};
+  if (freeKb < 40 || lowestKb < 10) return {Level::Fair, "low"};
+  return {Level::Good, "good"};
+}
+
+Rating rateSignal(int dbm) {
+  if (dbm < kWeakDbm) return {Level::Bad, "weak"};
+  if (dbm < -67) return {Level::Fair, "fair"};
+  return {Level::Good, "strong"};
+}
+
 }  // namespace model

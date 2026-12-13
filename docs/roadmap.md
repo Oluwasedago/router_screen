@@ -45,7 +45,7 @@ Same order as "Next work" in `CLAUDE.md`.
 ## Upgrade plan (audit 2026-12-13, approved)
 Built for this FRITZ!Box only; support for other routers is left to forks.
 
-### Phase 0: reliability and safety (v0.4; host-tested and rendered, board check pending)
+### Phase 0: reliability and safety (v0.4; on the board since 2026-12-13)
 - [x] Watchdog on the UI loop; restart reason logged and shown in About
 - [x] Outage log: flaps within 60 s merged, flash writes at most every 2 min
 - [x] Failing DNS changes the Home mood ("Websites won't open"); slow DNS (250 ms) = a bit slow
@@ -55,6 +55,10 @@ Built for this FRITZ!Box only; support for other routers is left to forks.
 - [x] Guest QR on a white tile with a proper quiet zone
 - [x] Memory and stack figures in the serial log and About
 - [x] `main.cpp` split (status, settings); log and status rules in `lib/model` with host tests
+- [x] LVGL memory in PSRAM: internal RAM low point 0 KB before, 60 KB after (board, 2026-12-13)
+- [x] Leave an access point whose uplink is broken (router silent on a good signal for 60 s); not yet seen live
+- [x] Start-up checklist screen instead of a blank or alarming screen while joining
+- [x] About screen: chip temperature, uptime, access point, and good / fair / bad ratings for temperature, memory and signal
 
 ### Phase 1: monitoring
 - [ ] Packet loss, jitter, ping to the router itself
@@ -64,6 +68,7 @@ Built for this FRITZ!Box only; support for other routers is left to forks.
 - [ ] RTC (PCF85063): correct times when the internet is down
 - [ ] Sound alerts after the speaker is checked: outage confirmed for 30 s, softer tone on recovery; Settings: sound on/off and quiet hours (silent at night by default)
 - [ ] Hardware checks by the user: BOOT holds, PWR, PCB revision, speaker
+- [ ] Firmware update over Wi-Fi with a progress screen (USB flashing leaves the screen dark: the chip runs no app code then); rollback is already on
 
 ### Phase 2: redesign (mockups approved 2026-12-13; left rail stays)
 - [ ] Home: one status line, 30-min history behind the speed bars, peak tick, tappable pills and clock

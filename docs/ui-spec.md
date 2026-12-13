@@ -10,6 +10,8 @@ Screen: 480×320 landscape. Left rail 60 px (5 pages), top bar 36 px, content pa
 | Diagnose | Verdict line + chain: This screen, Router, Line, Internet, DNS. Green tick / warning / bad / unknown. "Log (n)" opens the outage log (hold to clear). |
 | Actions | Reconnect (hold 1.5 s: it drops everyone's internet for a few seconds), Reboot router (PIN pad), Guest Wi-Fi (opens page), Screensaver now. Guest page: name, password, QR (`WIFI:T:WPA;S:..;P:..;;`) on a white tile with a 16 px quiet zone, Turn off (hold), new password (hold). A quick tap on a hold button says "Hold the button to confirm". |
 | Settings | Brightness (10-100 %), Smileys, Dark theme, Clock saver, Saver after (15 s - 10 min, same day and night), Auto-dim, Night window, Wake on alert (Wake on knock and sound alerts return when the IMU and speaker are driven); sub-pages Speed, About router, About screen. |
+| Start-up | From power-on until Wi-Fi, router and internet are known: "Router Screen", version, and a checklist Screen / Wi-Fi / Router / Internet, each with a dot (green, amber, red; blue pulsing while working) and a result ("-65 dBm, fair", "FRITZ!Box 5690 Pro", "online, 7 ms"). Leaves 1.5 s after the last step, after 30 s at most, or on a tap. No rail. |
+| About screen | Two columns of cards. Chip temp, Memory and Wi-Fi signal carry a coloured rating in the card's corner: normal / warm / hot (65 and 80 C), good / low / very low (40 and 20 KB internal RAM, or a low point under 10 KB), strong / fair / weak (-67 and -78 dBm). Thresholds in `model::rate*`. |
 | Screensaver | Lato clock 168 px, date, mood face and status line, centred. Backlight at most 25 % by day and 12 % at night. First touch only wakes. |
 
 ## PIN pad

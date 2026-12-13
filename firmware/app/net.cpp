@@ -67,6 +67,42 @@ int g_failsInRow = 0;
 // down logins after repeated failures.
 uint32_t g_authWaitMs = 0;
 uint32_t g_offSince = 0, g_lastBegin = 0;  // Wi-Fi rejoin watchdog (pollTask)
+model::ApHop g_hop;                           // leave an access point that leads nowhere
+uint8_t g_avoid[6] = {};                      // BSSID to skip until g_avoidUntil
+uint32_t g_avoidUntil = 0;
+
+// Join the network again. While an access point is being avoided, scan and
+// pick the strongest other one with the same name; else let the stack pick
+// the strongest (WIFI_CONNECT_AP_BY_SIGNAL).
+void joinBest(const char* why) {
+  const uint32_t now = millis();
+  const bool avoiding = g_avoidUntil && static_cast<int32_t>(g_avoidUntil - now) > 0;
+  WiFi.disconnect(false, false);
+  if (avoiding) {
+    vTaskDelay(pdMS_TO_TICKS(200));
+    const int n = WiFi.scanNetworks();
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+      if (WiFi.SSID(i) != WIFI_SSID || !memcmp(WiFi.BSSID(i), g_avoid, 6)) continue;
+      if (best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best)) best = i;
+    }
+    if (best >= 0) {
+      uint8_t bssid[6];
+      memcpy(bssid, WiFi.BSSID(best), 6);
+      const int32_t ch = WiFi.channel(best);
+      Serial.printf("wifi: %s, joining %s (%ld dBm) instead\n", why, WiFi.BSSIDstr(best).c_str(),
+                    static_cast<long>(WiFi.RSSI(best)));
+      WiFi.scanDelete();
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD, ch, bssid);
+      return;
+    }
+    WiFi.scanDelete();
+    Serial.printf("wifi: %s, but no other access point is in range\n", why);
+  } else {
+    Serial.printf("wifi: %s, joining the strongest access point\n", why);
+  }
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+}
 
 void markResult(tr064::Result r) {
   if (r == tr064::Result::Ok) g_failsInRow = 0;
@@ -292,6 +328,7 @@ void pollTask(void*) {
       s.wifiUp = wifi;
       s.rssi = wifi ? WiFi.RSSI() : 0;
       s.ip = wifi ? WiFi.localIP().toString().c_str() : "";
+      s.bssid = wifi ? WiFi.BSSIDstr().c_str() : "";
       s.timeValid = time(nullptr) > 1700000000;  // after Nov 2023: NTP has set the clock
       if (wifi) s.lastRssi = s.rssi;
       if (!wifi) s.routerReachable = false;
@@ -303,10 +340,8 @@ void pollTask(void*) {
       const uint32_t now = millis();
       if (!g_offSince) g_offSince = now;
       if (now - g_offSince > 20000 && now - g_lastBegin > 20000) {
-        Serial.println("wifi: still off after 20 s, joining again");
         g_lastBegin = now;
-        WiFi.disconnect(false, false);
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        joinBest("still off after 20 s");
       }
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
@@ -321,11 +356,11 @@ void pollTask(void*) {
       if (rssi < -80) {
         if (!weakSince) weakSince = now;
         if (now - weakSince > 120000 && (!lastRoam || now - lastRoam > 600000)) {
-          Serial.printf("wifi: weak (%d dBm) for 2 min, reconnecting to the strongest access point\n", rssi);
           lastRoam = now;
           weakSince = 0;
-          WiFi.disconnect(false, false);
-          WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+          char why[48];
+          snprintf(why, sizeof why, "weak (%d dBm) for 2 min", rssi);
+          joinBest(why);
           vTaskDelay(pdMS_TO_TICKS(1000));
           continue;
         }
@@ -342,6 +377,22 @@ void pollTask(void*) {
     tr064::DeviceInfo info;
     tr064::Result r = c.getDeviceInfo(info);
     markResult(r);
+    {
+      // A repeater can keep a strong link here while its own link to the
+      // router is gone: then leave it (model::ApHop) and avoid it for 10 min.
+      bool rebooting = false;
+      xSemaphoreTake(g_mu, portMAX_DELAY);
+      rebooting = g_snap.rebooting;
+      xSemaphoreGive(g_mu);
+      const bool silentOnGoodLink = down(r) && !rebooting && WiFi.RSSI() >= model::kWeakDbm;
+      if (g_hop.update(silentOnGoodLink, millis())) {
+        memcpy(g_avoid, WiFi.BSSID(), 6);
+        g_avoidUntil = millis() + model::ApHop::kAvoidMs;
+        joinBest("router silent for 60 s on a good link");
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        continue;
+      }
+    }
     if (r == tr064::Result::AuthFailed) {
       g_authWaitMs = g_authWaitMs ? std::min<uint32_t>(g_authWaitMs * 2, 60000) : 4000;
       Serial.printf("router: login refused, next try in %lu s\n", static_cast<unsigned long>(g_authWaitMs / 1000));
