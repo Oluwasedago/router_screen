@@ -12,6 +12,10 @@
 
 namespace ui {
 
+// Quiet hours for sound alerts: 22:00 to 07:00.
+constexpr int kQuietStartMin = 22 * 60;
+constexpr int kQuietEndMin = 7 * 60;
+
 struct HomeData {
   double downMbps = 0, upMbps = 0;
   double downBase = 100, upBase = 40;  // speed scale base (auto: max(line rate, peak))
@@ -69,7 +73,10 @@ struct State {
   // Settings (defaults from the simulator)
   int brightness = 70;
   bool smileys = true, dark = false, clockSaver = true, autoDim = true, nightOn = true, wakeKnock = true,
-       wakeAlert = true, chime = true;
+       wakeAlert = true;
+  int soundLevel = 2;          // sound alerts: 0 off, 1 low, 2 medium, 3 high
+  bool chimeQuiet = true;      // no sound in quiet hours (kQuietStartMin-kQuietEndMin)
+  bool chimeReminder = false;  // repeat every 15 min while the internet stays out
   int saverAfterS = 30;  // idle seconds before the screensaver (Settings)
   bool speedAuto = true;
   int planDn = 100, planUp = 40;
@@ -125,6 +132,9 @@ void tick(uint32_t nowMs);
 // (the first touch on the screensaver only wakes the screen).
 bool touch(bool pressed, uint32_t nowMs);
 void toast(const char* text);
+// Firmware update over Wi-Fi: full-screen progress (0-100) with a line of
+// text under it; pct < 0 hides it.
+void updateScreen(int pct, const char* line);
 // BOOT button short press: show the clock screen, or wake from it.
 void buttonPress();
 Power power();

@@ -21,7 +21,7 @@ int sceneFor(const char* name) {
 // (matches the demo log) and a slow spell. Ends at the demo clock, 14:32.
 void fillHistory(ui::State& st) {
   static model::History* h = nullptr;
-  constexpr uint32_t kEnd = 1797172320;  // Sun 13 Dec 2026 14:32 local time (UTC+1)
+  constexpr uint32_t kEnd = 1797168720;  // Sun 13 Dec 2026 14:32 local time (13:32 UTC)
   if (!h) {
     h = new model::History();
     uint32_t seed = 12345;

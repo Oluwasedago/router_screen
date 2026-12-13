@@ -28,6 +28,15 @@
 // ---- I/O expander TCA9554 ----
 #define TCA9554_ADDR 0x20
 #define TCA9554_PIN_LCD_RST 1
+#define TCA9554_PIN_PA 7     // NS4150B speaker amplifier enable, active high (V2 schematic net PA_CTRL)
+
+// ---- Audio: ES8311 codec (I2C control, I2S data) -> NS4150B -> speaker ----
+// From Waveshare's audio example and the V2 schematic; expected, not yet verified.
+#define I2S_MCLK 12
+#define I2S_BCLK 13
+#define I2S_LRCK 15
+#define I2S_DOUT 16  // ESP32 -> codec DAC (speaker)
+#define I2S_DIN 14   // codec ADC -> ESP32 (microphone, unused)
 
 // ---- Touch: FT6336, INT and RST not wired to the ESP32 (polled) ----
 #define TOUCH_ADDR 0x38

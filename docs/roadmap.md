@@ -65,10 +65,10 @@ Built for this FRITZ!Box only; support for other routers is left to forks.
 - [x] DNS model: router DNS vs external DNS vs IP reachability (TCP fallback when ping is blocked)
 - [x] History: 30 min and 24 h in PSRAM, 7 days on flash (LittleFS, one write per hour); Diagnose > History
 - [x] WAN connection uptime (About router), reconnects and heavy loss as log events
-- [ ] RTC (PCF85063): correct times when the internet is down
-- [ ] Sound alerts after the speaker is checked: outage confirmed for 30 s, softer tone on recovery; Settings: sound on/off and quiet hours (silent at night by default)
+- [x] RTC (PCF85063): correct times when the internet is down (board, 2026-12-13: set from NTP, read back after a restart; after a power cut not yet tested)
+- [x] Sound alerts: one chime after 30 s out, softer tone on recovery, optional 15-min reminder (rules in `model::ChimeRules`, host-tested); Settings: Sound alerts Off/Low/Medium/High, Quiet 22-07 (on by default). Speaker heard by the user 2026-12-13 (asked for a bit louder: Medium is now 1.4x)
 - [ ] Hardware checks by the user: BOOT holds, PWR, PCB revision, speaker
-- [ ] Firmware update over Wi-Fi with a progress screen (USB flashing leaves the screen dark: the chip runs no app code then); rollback is already on
+- [x] Firmware update over Wi-Fi with a progress screen (`tools/ota_upload.ps1 <ip>`, password in secrets.h; board 2026-12-13: 2.2 MB in 24 s, came up valid from the second slot). A new firmware is kept only after it reaches the router or runs 3 min, else the bootloader rolls back (rollback itself not yet forced). USB flashing still leaves the screen dark
 
 ### Phase 2: redesign (mockups approved 2026-12-13; left rail stays)
 - [ ] Home: one status line, 30-min history behind the speed bars, peak tick, tappable pills and clock

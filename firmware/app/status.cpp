@@ -11,11 +11,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <time.h>
 
 #include "config.h"
 #include "eventlog.h"
 #include "histstore.h"
+#include "rtc.h"
+#include "sound.h"
+#include "ota.h"
+#include "chime.h"
 #include "model.h"
 #include "version.h"
 
@@ -158,7 +163,9 @@ void fillAbout() {
                       {"Firmware", FW_VERSION},
                       {"Address", g_n.wifiUp ? g_n.ip : "not connected"},
                       {"Wi-Fi signal", g_n.wifiUp ? rssi : "-"},
-                      {"Time source", g_n.timeValid ? "NTP - synced" : "none yet (no internet)"},
+                      {"Time source", !strcmp(rtc::source(), "NTP") ? std::string("NTP - synced")
+                                      : !strcmp(rtc::source(), "RTC") ? std::string("clock chip (no NTP yet)")
+                                                                       : std::string("none yet (no internet)")},
                       {"Running for", uptimeText(millis() / 1000)},
                       {"Backlight", std::to_string(g_st.brightness) + " %"},
                       {"Screensaver", "after " + (g_st.saverAfterS < 60 ? std::to_string(g_st.saverAfterS) + " s" : std::to_string(g_st.saverAfterS / 60) + " min") +
@@ -274,6 +281,23 @@ void trackEvents(uint32_t now) {
   evlog::track(Type::DnsFail, c.dnsFail, now, 0);
   // Loss is already a 5-min figure: no extra debounce.
   evlog::track(Type::HeavyLoss, g_n.checksRun && g_n.internetOk && g_n.lossPct >= model::kBadLossPct, now, 0);
+
+  // Chimes (model::ChimeRules, host-tested). The screen's own Wi-Fi trouble and
+  // a reboot sent from this screen are "unknown", never an alert.
+  static model::ChimeRules chimes;
+  const model::NetSense sense = (c.screenWifi || g_n.rebooting) ? model::NetSense::Unknown
+                                : (c.lineDown || c.noInternet || c.dnsFail || c.routerSilent) ? model::NetSense::Down
+                                                                                               : model::NetSense::Up;
+  model::ChimeConfig cfg;
+  cfg.enabled = g_st.soundLevel > 0;
+  cfg.reminder = g_st.chimeReminder;
+  const bool quiet = g_st.chimeQuiet && model::inQuietHours(g_st.home.minuteOfDay, ui::kQuietStartMin, ui::kQuietEndMin);
+  switch (chimes.step(now, sense, quiet, cfg)) {
+    case model::ChimeOut::Alert: sound::play(sound::Chime::Alert); break;
+    case model::ChimeOut::Recovered: sound::play(sound::Chime::Recovered); break;
+    case model::ChimeOut::Reminder: sound::play(sound::Chime::Reminder); break;
+    case model::ChimeOut::None: break;
+  }
 }
 
 void fillLog() {
@@ -334,7 +358,12 @@ void feedHistory() {
     }
     return;
   }
-  if (lastRound == 0) Serial.printf("history: %s\n", histstore::note());  // the start-up line is lost before USB reopens
+  if (lastRound == 0) {  // start-up lines are lost before USB reopens
+    Serial.printf("history: %s\n", histstore::note());
+    Serial.printf("rtc: %s; time source now %s\n", rtc::note(), *rtc::source() ? rtc::source() : "none");
+    Serial.printf("sound: %s\n", sound::note());
+    Serial.printf("ota: %s\n", ota::note());
+  }
   lastRound = g_n.rounds;
   model::HistSample s;
   s.pingMs = g_n.internetOk && !g_n.ipViaTcp ? g_n.pingMs : -1;

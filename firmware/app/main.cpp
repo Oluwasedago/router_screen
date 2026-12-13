@@ -23,7 +23,10 @@
 #include "config.h"
 #include "eventlog.h"
 #include "histstore.h"
+#include "ota.h"
+#include "rtc.h"
 #include "settings.h"
+#include "sound.h"
 #include "status.h"
 #include "ui.h"
 #include "version.h"
@@ -98,6 +101,8 @@ void sendShot() {
   Serial.println("\nENDSHOT");
 }
 
+int g_prevSound = 2;  // to play a preview when the sound level changes
+
 void runCommand(const std::string& c) {
   if (c.rfind("demo", 0) == 0) {
     const std::string arg = c.size() > 5 ? c.substr(5) : "happy";
@@ -114,6 +119,10 @@ void runCommand(const std::string& c) {
     Serial.println(ui::showPage(c.c_str() + 5) ? "page ok" : "page unknown");
   } else if (c == "histsave") {  // save the history file now (test; it saves hourly anyway)
     histstore::flush();
+  } else if (c.rfind("sound", 0) == 0) {  // sound test|alert|recovered|reminder
+    const std::string a = c.size() > 6 ? c.substr(6) : "test";
+    sound::play(a == "alert" ? sound::Chime::Alert : a == "recovered" ? sound::Chime::Recovered
+                : a == "reminder" ? sound::Chime::Reminder : sound::Chime::Test);
   } else if (c == "shot") {
     sendShot();
   }
@@ -238,6 +247,9 @@ std::string newGuestPassword() {
 
 }  // namespace
 
+// The loop also draws the update screen from inside ArduinoOTA.handle(): give it room.
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_BOOT_BUTTON, INPUT_PULLUP);
@@ -262,6 +274,10 @@ void setup() {
 
   status::begin(&g_st);
   settings::load(g_st);
+  g_prevSound = g_st.soundLevel;
+  sound::setLevel(g_st.soundLevel);
+  rtc::begin();  // before the log: its first entry gets a real time when the chip has one
+  sound::begin();
   evlog::begin();
   histstore::begin();
   const char* why = "";
@@ -317,6 +333,11 @@ void setup() {
     ui::toast(block ? "Blocking internet for this device..." : "Allowing internet again...");
   };
   cb.settingsChanged = [] {
+    if (g_st.soundLevel != g_prevSound) {  // let them hear the new level
+      sound::setLevel(g_st.soundLevel);
+      if (g_st.soundLevel > 0) sound::play(sound::Chime::Alert);
+      g_prevSound = g_st.soundLevel;
+    }
     status::refreshAbout();
     settings::changed();
   };
@@ -334,6 +355,11 @@ void setup() {
 
 void loop() {
   pollSerial();
+  rtc::loop();
+  sound::loop();
+  ota::loop(millis());
+  // Keep this firmware (cancel rollback) once it has reached the router, or ran 3 min.
+  if (!ota::good() && millis() > 60000 && (millis() > 180000 || net::snapshot().routerReachable)) ota::markGood();
   pollButton(millis());
   tick();
   ui::tick(millis());

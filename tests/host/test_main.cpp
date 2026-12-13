@@ -16,6 +16,8 @@
 
 #include "model.h"
 #include "history.h"
+#include "rtc_codec.h"
+#include "chime.h"
 #include "outage_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
@@ -847,6 +849,80 @@ void testHistory() {
   CHECK(filled == 3);  // 2 closed periods of 30 rounds + 5 rounds in progress
 }
 
+void testRtcCodec() {
+  uint8_t r[7];
+  uint32_t e = 0;
+  model::rtcEncode(1797169920, r);  // Sun 13 Dec 2026 13:52:00 UTC
+  CHECK(r[0] == 0x00 && r[1] == 0x52 && r[2] == 0x13 && r[3] == 0x13 && r[5] == 0x12 && r[6] == 0x26);
+  CHECK(r[4] == 0);  // Sunday
+  CHECK(model::rtcDecode(r, e) && e == 1797169920);
+  model::rtcEncode(1835481599, r);  // 2028-02-29 23:59:59 UTC, leap day
+  CHECK(r[3] == 0x29 && r[5] == 0x02 && r[2] == 0x23);
+  CHECK(model::rtcDecode(r, e) && e == 1835481599);
+  r[0] |= 0x80;  // oscillator stopped: not trusted
+  CHECK(!model::rtcDecode(r, e));
+  const uint8_t never[7] = {0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x00};  // 2000-01-01, never set
+  CHECK(!model::rtcDecode(never, e));
+  const uint8_t bad[7] = {0x5A, 0x00, 0x00, 0x01, 0x06, 0x01, 0x26};  // not BCD
+  CHECK(!model::rtcDecode(bad, e));
+}
+
+void testChime() {
+  using model::ChimeOut;
+  using model::NetSense;
+  model::ChimeConfig on;
+  model::ChimeRules r;
+  CHECK(r.step(0, NetSense::Up, false, on) == ChimeOut::None);
+  CHECK(r.step(1000, NetSense::Down, false, on) == ChimeOut::None);
+  CHECK(r.step(20000, NetSense::Up, false, on) == ChimeOut::None);  // short blip: silent, no recovery tone
+  CHECK(r.step(30000, NetSense::Down, false, on) == ChimeOut::None);
+  CHECK(r.step(59999, NetSense::Down, false, on) == ChimeOut::None);
+  CHECK(r.step(60000, NetSense::Down, false, on) == ChimeOut::Alert);  // 30 s out
+  CHECK(r.step(61000, NetSense::Down, false, on) == ChimeOut::None);   // only once
+  CHECK(r.step(2000000, NetSense::Down, false, on) == ChimeOut::None); // reminder off by default
+  CHECK(r.step(2001000, NetSense::Unknown, false, on) == ChimeOut::None);  // screen's own Wi-Fi: hold
+  CHECK(r.step(2002000, NetSense::Up, false, on) == ChimeOut::Recovered);
+  CHECK(r.step(2003000, NetSense::Up, false, on) == ChimeOut::None);
+
+  model::ChimeConfig rem;
+  rem.reminder = true;
+  model::ChimeRules r2;
+  r2.step(0, NetSense::Down, false, rem);
+  CHECK(r2.step(30000, NetSense::Down, false, rem) == ChimeOut::Alert);
+  CHECK(r2.step(30000 + 15 * 60000 - 1, NetSense::Down, false, rem) == ChimeOut::None);
+  CHECK(r2.step(30000 + 15 * 60000, NetSense::Down, false, rem) == ChimeOut::Reminder);
+
+  // Quiet hours: no alert; still out when they end -> alert then. No recovery tone if never alerted.
+  model::ChimeRules r3;
+  r3.step(0, NetSense::Down, true, on);
+  CHECK(r3.step(40000, NetSense::Down, true, on) == ChimeOut::None);
+  CHECK(r3.step(50000, NetSense::Down, false, on) == ChimeOut::Alert);
+  model::ChimeRules r4;
+  r4.step(0, NetSense::Down, true, on);
+  r4.step(40000, NetSense::Down, true, on);
+  CHECK(r4.step(50000, NetSense::Up, false, on) == ChimeOut::None);
+  // Sound off: nothing at all.
+  model::ChimeConfig off;
+  off.enabled = false;
+  model::ChimeRules r5;
+  r5.step(0, NetSense::Down, false, off);
+  CHECK(r5.step(60000, NetSense::Down, false, off) == ChimeOut::None);
+  CHECK(r5.step(70000, NetSense::Up, false, off) == ChimeOut::None);
+  // Alerted, then quiet hours start before recovery: no tone at night.
+  model::ChimeRules r6;
+  r6.step(0, NetSense::Down, false, on);
+  CHECK(r6.step(30000, NetSense::Down, false, on) == ChimeOut::Alert);
+  CHECK(r6.step(40000, NetSense::Up, true, on) == ChimeOut::None);
+
+  CHECK(model::inQuietHours(22 * 60, 22 * 60, 7 * 60));
+  CHECK(model::inQuietHours(3 * 60, 22 * 60, 7 * 60));
+  CHECK(!model::inQuietHours(7 * 60, 22 * 60, 7 * 60));
+  CHECK(!model::inQuietHours(12 * 60, 22 * 60, 7 * 60));
+  CHECK(model::inQuietHours(13 * 60, 12 * 60, 14 * 60));
+  CHECK(!model::inQuietHours(15 * 60, 12 * 60, 14 * 60));
+  CHECK(model::inQuietHours(-1, 22 * 60, 7 * 60));  // clock unknown: quiet
+  CHECK(!model::inQuietHours(3 * 60, 0, 0));        // empty window
+}
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -864,6 +940,8 @@ int main(int argc, char** argv) {
   testRatings();
   testPingWindowAndDns();
   testHistory();
+  testRtcCodec();
+  testChime();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

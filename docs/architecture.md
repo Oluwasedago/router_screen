@@ -20,6 +20,9 @@ The screen asks the router directly over the local network. No cloud service and
 | `net.cpp/.h` | Wi-Fi (strongest AP, weak-link re-pick, 20 s rejoin watchdog), the TR-064 poll task (core 0, every 2 s), the checks task (ping and DNS every 10 s), actions queue (reconnect, reboot, guest, block) |
 | `ui.cpp/.h` | LVGL pages: Home, Devices (+ device page), Diagnose (+ log), Actions (+ guest, PIN pad), Settings (+ speed, about), screensaver |
 | `histstore.cpp/.h` | Connection history (`model::History`) in PSRAM; the 24 h and 7 day rings saved to LittleFS (the 3.4 MB "spiffs" partition) once an hour and before a restart from the screen |
+| `rtc.cpp/.h` | PCF85063 clock chip: sets the system clock at start when the chip holds a valid time (codec in `model/rtc_codec`, host-tested); set from NTP at most once a day, from the main loop (I2C is shared with touch) |
+| `ota.cpp/.h` | Update over Wi-Fi: once Wi-Fi is up, a small web server on port 8032 takes `POST /update` (digest auth, `OTA_PASSWORD` from secrets.h; empty = off) and shows a full-screen progress page. `tools/ota_upload.ps1 <ip>` sends the build with curl, so the PC opens no inbound port. Rollback: a new firmware is confirmed only after it reaches the router (or runs 3 min); one that crashes before that is undone by the bootloader |
+| `sound.cpp/.h` | Speaker chimes: ES8311 set up over I2C at start; I2S and the amplifier run only while a chime plays (task on core 1). When to chime: `model/chime` (host-tested), called from `status.cpp` |
 | `eventlog.cpp/.h` | NVS storage and clock for the outage log; the rules are `model::OutageLog` |
 | `demo.cpp/.h` | Anonymous demo scenes (serial `demo <scene>`, and the PC renderer in `tools/ui_render`) |
 | `config.h` | Includes `secrets.h`, or the example file so CI builds |

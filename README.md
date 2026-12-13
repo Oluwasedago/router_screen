@@ -22,7 +22,11 @@ Video (36 s, original synthesised music): [media/demo.mp4](media/demo.mp4). Scre
 
 - **Status first:** a large mood face and title (All good, A bit slow, No internet, Router not answering, Rebooting), with ping, device count and Wi-Fi radios. If the screen's own Wi-Fi is the problem, it says so instead of blaming the router.
 - **Live speed:** download and upload bars from the router's own rate (FRITZ!Box online monitor), log-scale, full bar = the usable line rate. This is live traffic, not a speed test.
-- **Diagnose:** a chain (this screen, router, line, internet, DNS) with ping and DNS checks every 10 s, plus an outage log kept across restarts.
+- **Diagnose:** a chain (this screen, router, line, internet, DNS) with ping, packet loss, jitter and DNS checks every 10 s (router DNS against an outside resolver), plus an outage log kept across restarts.
+- **History:** ping, outages and traffic over 30 minutes, 24 hours and 7 days (the week survives restarts).
+- **Sound alerts:** one chime when the internet has been out for 30 s, a softer one when it is back; Off / Low / Medium / High, silent 22:00-07:00.
+- **Clock chip:** log times stay right after a restart even while the internet is down.
+- **Updates over Wi-Fi** with a progress screen; a new version that fails to start is rolled back.
 - **Devices:** everything connected, with Wi-Fi signal bars; block or allow one device's internet (PIN).
 - **Guest Wi-Fi:** on/off, a new password, and a scan-to-join QR code.
 - **Actions:** reconnect the line, reboot the router (PIN).
@@ -52,7 +56,7 @@ cd firmware && pio run -e home && cd ..        # once, downloads LVGL
 python tools/ui_render/build.py --out shots happy:home:home weak:home:weak happy:devices:devices
 ```
 
-Scenes: `happy`, `slow`, `nointernet`, `weak`, `down`, `reboot`. Pages: `home`, `devices`, `diagnose`, `log`, `actions`, `guest`, `settings`, `speed`, `router`, `screen`, `saver`. The browser prototype in `simulator/index.html` still opens in any browser but shows the original design.
+Scenes: `happy`, `slow`, `nointernet`, `weak`, `down`, `reboot`, `dns`, `loss`. Pages: `home`, `devices`, `diagnose`, `log`, `history`, `history24h`, `history7d`, `actions`, `guest`, `settings`, `speed`, `router`, `screen`, `saver`, `start`, `update`. The browser prototype in `simulator/index.html` still opens in any browser but shows the original design.
 
 ## Set it up for your own network
 
@@ -66,6 +70,7 @@ Nothing about your network is in the code. Everything specific lives in one igno
 2. Build and flash with PlatformIO (on Windows from PowerShell, not Git Bash):
    `pio run -e home -t upload --upload-port COM4` (use your own port).
 3. If the Wi-Fi name or password changes later, edit `secrets.h` and flash again. Nothing else changes.
+4. Optional, updates without the USB cable: set `OTA_PASSWORD` in `secrets.h`, flash once over USB, then run `tools/ota_upload.ps1 <screen-ip>` (the address is on the About screen page).
 
 Printable manual and button labels: [docs/print/](docs/print/) (open in a browser, print to PDF).
 

@@ -47,6 +47,6 @@ Board on the desk (2026-12-12): **ESP32-S3-Touch-LCD-3.5-C** (cased, OV5640 came
 - [ ] PWR button: power chip default (long press off, press on) assumed, not tested
 - [ ] Exact button positions on the case (printable labels in `docs/print/` are cut out and placed by hand)
 - [ ] IMU interrupt wiring (needed for wake on knock); check the schematic
-- [ ] RTC backup battery connector
-- [ ] Audio path (chime) through the ES8311
+- [ ] RTC backup battery connector. The chip keeps time across a restart (2026-12-13); across a power cut not yet tested. On first start it reported the oscillator-stopped flag (never set)
+- [ ] Audio path (chime): ES8311 at 0x18, I2S MCLK 12 / BCLK 13 / LRCK 15 / DOUT 16, NS4150B amplifier enable on expander pin 7 (V2 schematic, from Waveshare). Verified 2026-12-13: the user heard all four chimes from `app/sound.cpp`
 - [ ] Idle current in each power state (replace the simulator's planning figures)

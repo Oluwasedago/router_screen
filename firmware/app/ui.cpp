@@ -1411,6 +1411,32 @@ void saverRow(lv_obj_t* scr, int x, int y, int w) {
   });
 }
 
+constexpr const char* kSoundLevels[4] = {"Off", "Low", "Medium", "High"};
+
+// Sound alerts: a tap steps Off -> Low -> Medium -> High; the app plays a preview.
+void soundRow(lv_obj_t* scr, int x, int y, int w) {
+  lv_obj_t* r = box(scr, x, y, w, 37);
+  lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+  lv_obj_set_style_border_width(r, 1, 0);
+  lv_obj_set_style_border_color(r, P.line, 0);
+  const int lv = S.st->soundLevel < 0 || S.st->soundLevel > 3 ? 2 : S.st->soundLevel;
+  lv_obj_t* ic = label(r, &lv_font_montserrat_14, P.pur, lv ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_MUTE);
+  lv_obj_align(ic, LV_ALIGN_LEFT_MID, 2, 0);
+  lv_obj_t* nm = label(r, &lv_font_montserrat_14, P.ink, "Sound alerts");
+  lv_obj_align(nm, LV_ALIGN_LEFT_MID, 26, 0);
+  lv_obj_t* v = pill(r, 64, 24, P.track, P.ink, kSoundLevels[lv], &lv_font_montserrat_12);
+  lv_obj_remove_flag(v, LV_OBJ_FLAG_CLICKABLE);  // the whole row steps
+  lv_obj_align(v, LV_ALIGN_RIGHT_MID, -2, 0);
+  onClick(r, [](lv_event_t* e) {
+    int& s = S.st->soundLevel;
+    s = (s + 1) % 4;
+    lv_obj_t* row = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    lv_label_set_text(lv_obj_get_child(row, 0), s ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_MUTE);
+    lv_label_set_text(lv_obj_get_child(lv_obj_get_child(row, 2), 0), kSoundLevels[s]);
+    if (S.cb.settingsChanged) S.cb.settingsChanged();
+  });
+}
+
 void linkCard(lv_obj_t* scr, int i, const char* icon, const char* name, Sub sub) {
   const int w = (kBodyW - 20) / 3;
   lv_obj_t* c = card(scr, kBodyX + i * (w + 10), kBodyBottom - 44, w, 44, 12);
@@ -1433,7 +1459,7 @@ void buildSettings(lv_obj_t* scr) {
   const int colW = (kBodyW - 14) / 2, x0 = kBodyX, x1 = kBodyX + colW + 14;
   lv_obj_t* h1 = labelAt(scr, &lv_font_montserrat_10, P.mut, "DISPLAY", x0 + 2, kTop + 2);
   lv_obj_set_style_text_letter_space(h1, 1, 0);
-  lv_obj_t* h2 = labelAt(scr, &lv_font_montserrat_10, P.mut, "POWER AND WAKE", x1 + 2, kTop + 2);
+  lv_obj_t* h2 = labelAt(scr, &lv_font_montserrat_10, P.mut, "WAKE AND SOUND", x1 + 2, kTop + 2);
   lv_obj_set_style_text_letter_space(h2, 1, 0);
 
   // Brightness
@@ -1479,8 +1505,9 @@ void buildSettings(lv_obj_t* scr) {
   settingRow(scr, x1, y, colW, LV_SYMBOL_DOWN, "Auto-dim", &st.autoDim);
   settingRow(scr, x1, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Night window", &st.nightOn);
   settingRow(scr, x1, y + 74, colW, LV_SYMBOL_BELL, "Wake on alert", &st.wakeAlert);
-  // "Wake on knock" and the sound settings come back when the IMU and the
-  // speaker are driven (roadmap Phase 1/5); a switch that does nothing is a bug.
+  soundRow(scr, x1, y + 111, colW);
+  settingRow(scr, x1, y + 148, colW, LV_SYMBOL_MUTE, "Quiet 22-07", &st.chimeQuiet);
+  // "Wake on knock" comes back when the IMU is driven; a switch that does nothing is a bug.
 
   linkCard(scr, 0, LV_SYMBOL_CHARGE, "Speed", Sub::Speed);
   linkCard(scr, 1, LV_SYMBOL_WIFI, "Router", Sub::AboutRouter);
@@ -1800,6 +1827,11 @@ void buttonPress() {
 bool showPage(const char* n) {
   S.lastTouch = lv_tick_get();
   S.st->starting = !strcmp(n, "start");
+  if (!strcmp(n, "update")) {  // the update screen as it looks mid-way (renders and checks)
+    updateScreen(42, "Keep it plugged in. It restarts when done.");
+    return true;
+  }
+  updateScreen(-1, nullptr);
   if (!strncmp(n, "history", 7)) {  // history, history24h, history7d
     S.st->histRange = !strcmp(n, "history24h") ? 1 : !strcmp(n, "history7d") ? 2 : 0;
     n = "history";
@@ -1934,6 +1966,41 @@ bool touch(bool pressed, uint32_t nowMs) {
     return true;
   }
   return false;
+}
+
+void updateScreen(int pct, const char* line) {
+  static lv_obj_t *o = nullptr, *bar = nullptr, *num = nullptr, *sub = nullptr;
+  if (pct < 0) {
+    if (o) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  if (!o) {  // full screen over everything, the same in both themes
+    o = plain(lv_layer_top());
+    lv_obj_set_size(o, kW, kH);
+    fill(o, lv_color_hex(0x16181F));
+    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);  // swallow taps while it shows
+    lv_obj_t* t = label(o, &lv_font_montserrat_20, lv_color_hex(0xF4F5F8), "Updating the screen's software");
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 70);
+    num = label(o, &lv_font_montserrat_48, lv_color_hex(0xF4F5F8), "");
+    lv_obj_align(num, LV_ALIGN_TOP_MID, 0, 112);
+    bar = lv_bar_create(o);
+    lv_obj_set_size(bar, 320, 10);
+    lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 186);
+    lv_bar_set_range(bar, 0, 100);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x262A34), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0xFF9A4D), LV_PART_INDICATOR);
+    sub = label(o, &lv_font_montserrat_14, lv_color_hex(0xA3A9B8), "");
+    lv_obj_set_width(sub, 400);
+    lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(sub, LV_LABEL_LONG_WRAP);
+    lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 214);
+  }
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+  lv_label_set_text_fmt(num, "%d %%", pct > 100 ? 100 : pct);
+  lv_bar_set_value(bar, pct > 100 ? 100 : pct, LV_ANIM_OFF);
+  lv_label_set_text(sub, line ? line : "");
+  S.lastTouch = S.now;  // no screensaver timeout during the update
 }
 
 void toast(const char* text) {
