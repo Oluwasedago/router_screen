@@ -339,6 +339,7 @@ Result Client::getWlanInfo(int n, WlanInfo& o) {
   o.status = get(a, "NewStatus");
   o.enabled = getBool(a, "NewEnable");
   o.channel = static_cast<int>(getU32(a, "NewChannel"));
+  o.bssid = get(a, "NewBSSID");
   return r;
 }
 

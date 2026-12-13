@@ -18,6 +18,7 @@ struct Snapshot {
   bool wifiUp = false;
   int rssi = 0;
   int lastRssi = 0;  // signal while last connected (0 = never connected)
+  std::string bssid;  // access point this screen is on (MAC), empty off Wi-Fi
   std::string ip;
   bool timeValid = false;
 
@@ -71,6 +72,8 @@ void checkNow();
 
 void begin();
 Snapshot snapshot();
+// Unused stack (bytes) of the polling and checks tasks, -1 if not started.
+void stackFree(int& poll, int& checks);
 void request(Action a, const std::string& arg = "");
 
 }  // namespace net

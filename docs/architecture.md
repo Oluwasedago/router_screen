@@ -12,16 +12,30 @@ The screen asks the router directly over the local network. No cloud service and
 
 | File | Job |
 |---|---|
-| `main.cpp` | Display and touch setup, LVGL loop, maps the network snapshot to the UI state (mood, diagnose, devices, log), settings in NVS, BOOT button, serial commands (`demo`, `page`, `shot`) |
+| `main.cpp` | Display and touch setup, LVGL loop, BOOT button, serial commands (`demo`, `page`, `shot`), user actions with cooldowns, restart reason, loop watchdog |
+| `status.cpp/.h` | Maps the network snapshot to the UI state: mood text, diagnose chain, devices, About rows and ratings, start-up checklist, outage conditions for the log |
+| `settings.cpp/.h` | Settings in NVS (saved 3 s after the last change), factory reset |
+| `lv_mem_psram.c` | LVGL's allocator: PSRAM first, so internal RAM stays free for Wi-Fi |
+| `version.h` | Firmware version (About, boot line) |
 | `net.cpp/.h` | Wi-Fi (strongest AP, weak-link re-pick, 20 s rejoin watchdog), the TR-064 poll task (core 0, every 2 s), the checks task (ping and DNS every 10 s), actions queue (reconnect, reboot, guest, block) |
 | `ui.cpp/.h` | LVGL pages: Home, Devices (+ device page), Diagnose (+ log), Actions (+ guest, PIN pad), Settings (+ speed, about), screensaver |
-| `eventlog.cpp/.h` | Debounced outage log, up to 60 events in NVS |
+| `eventlog.cpp/.h` | NVS storage and clock for the outage log; the rules are `model::OutageLog` |
 | `demo.cpp/.h` | Anonymous demo scenes (serial `demo <scene>`, and the PC renderer in `tools/ui_render`) |
 | `config.h` | Includes `secrets.h`, or the example file so CI builds |
 | `lib/tr064` | Digest login and SOAP calls (portable C++, host-tested) |
-| `lib/model` | Rate meter, mood engine with hysteresis, diagnose chain (portable C++, host-tested) |
+| `lib/model` | Rate meter, mood engine with hysteresis, diagnose chain, screen-link and outage rules, `OutageLog` (debounce, flap merging, 60-event ring, save throttle) (portable C++, host-tested) |
 
 The poll task writes a snapshot under a mutex; the UI loop reads it and rebuilds only what changed.
+
+## Reliability
+- Watchdogs: the framework's task watchdog covers core 0 (network tasks); `enableLoopWDT()` covers the UI loop on core 1. A hang of 5 s restarts the chip.
+- Every start is logged with its reason (power on or RST, crash, watchdog, power dip, software restart) and shown in About screen.
+- A refused router login is retried after 4 s, doubling to 60 s, not every 2 s.
+- After a router restart the TR-064 services are discovered again.
+- Outage log flash writes: a flap within 60 s reopens the same event, and the log is written at most once every 2 min (a new event after a quiet spell after 15 s). A line flapping all day costs at most ~720 small writes, not ~8,600.
+- Cooldowns on actions: reconnect 60 s, reboot 2 min (and not while restarting), guest on/off 5 s, new guest password 10 s, block 3 s.
+- Access point that leads nowhere (`model::ApHop`): the router silent for 60 s while the screen's own signal is good means the access point (a repeater) has lost its uplink. The screen joins another access point with the same name and avoids this one for 10 min; at most one hop per 5 min.
+- Memory: LVGL allocates from PSRAM (`app/lv_mem_psram.c`). With the C library its many small objects landed in internal RAM and left Wi-Fi without buffers (0 KB internal free, "could not send data: 12", 2026-12-13); after the change 60 KB stays free at the lowest point.
 
 ## Poll schedule
 
@@ -35,7 +49,7 @@ The poll task writes a snapshot under a mutex; the UI loop reads it and rebuilds
 
 ## Mood engine
 
-Five faces (happy, meh, worried, down, rebooting). A mood changes only after 3 consecutive samples agree. The router counts as silent only after 3 failed polls in a row. When the screen's own Wi-Fi is the cause (off Wi-Fi, or below -78 dBm), Home shows "Weak Wi-Fi here" or "Screen off Wi-Fi" in amber instead of blaming the router.
+Five faces (happy, meh, worried, down, rebooting). A mood changes only after 3 consecutive samples agree. Failing DNS makes the mood worried ("Websites won't open") even when the ping is fine; lookups of 250 ms or more make it meh. The router counts as silent only after 3 failed polls in a row. When the screen's own Wi-Fi is the cause (off Wi-Fi, or below -78 dBm), Home shows "Weak Wi-Fi here" or "Screen off Wi-Fi" in amber instead of blaming the router.
 
 ## Speed
 

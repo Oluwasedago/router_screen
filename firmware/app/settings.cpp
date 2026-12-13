@@ -1,0 +1,66 @@
+#include "settings.h"
+
+#include <Arduino.h>
+#include <Preferences.h>
+
+#include "eventlog.h"
+
+namespace settings {
+namespace {
+uint32_t g_saveAt = 0;
+}
+
+void load(ui::State& s) {
+  Preferences p;
+  if (!p.begin("screen", true)) return;
+  s.brightness = p.getInt("bright", s.brightness);
+  s.smileys = p.getBool("smileys", s.smileys);
+  s.dark = p.getBool("dark", s.dark);
+  s.clockSaver = p.getBool("clocksav", s.clockSaver);
+  s.autoDim = p.getBool("autodim", s.autoDim);
+  s.nightOn = p.getBool("night", s.nightOn);
+  s.wakeKnock = p.getBool("knock", s.wakeKnock);
+  s.wakeAlert = p.getBool("alert", s.wakeAlert);
+  s.chime = p.getBool("chime", s.chime);
+  s.speedAuto = p.getBool("spdauto", s.speedAuto);
+  s.planDn = p.getInt("plandn", s.planDn);
+  s.planUp = p.getInt("planup", s.planUp);
+  s.saverAfterS = p.getInt("saver", s.saverAfterS);
+  if (s.brightness < 10) s.brightness = 10;  // older saves allowed 5 %
+  p.end();
+}
+
+void changed() { g_saveAt = millis() + 3000; }
+
+void saveIfDue(const ui::State& s, uint32_t nowMs) {
+  if (!g_saveAt || static_cast<int32_t>(nowMs - g_saveAt) < 0) return;
+  g_saveAt = 0;
+  Preferences p;
+  if (!p.begin("screen", false)) return;
+  p.putInt("bright", s.brightness);
+  p.putBool("smileys", s.smileys);
+  p.putBool("dark", s.dark);
+  p.putBool("clocksav", s.clockSaver);
+  p.putBool("autodim", s.autoDim);
+  p.putBool("night", s.nightOn);
+  p.putBool("knock", s.wakeKnock);
+  p.putBool("alert", s.wakeAlert);
+  p.putBool("chime", s.chime);
+  p.putBool("spdauto", s.speedAuto);
+  p.putInt("plandn", s.planDn);
+  p.putInt("planup", s.planUp);
+  p.putInt("saver", s.saverAfterS);
+  p.end();
+  Serial.println("settings saved");
+}
+
+void factoryReset() {
+  Preferences p;
+  if (p.begin("screen", false)) {
+    p.clear();
+    p.end();
+  }
+  evlog::clear();
+}
+
+}  // namespace settings

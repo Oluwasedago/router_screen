@@ -6,13 +6,13 @@
 <style>
   @page { size: A4; margin: 14mm; }
   * { box-sizing: border-box; }
-  body { font: 10.5pt/1.4 "Segoe UI", Arial, sans-serif; color: #111; margin: 0; }
+  body { font: 10pt/1.35 "Segoe UI", Arial, sans-serif; color: #111; margin: 0; }
   h1 { font-size: 20pt; margin: 0 0 2mm; }
-  h2 { font-size: 12.5pt; margin: 5mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.5pt solid #111; }
+  h2 { font-size: 12.5pt; margin: 4mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.5pt solid #111; }
   p { margin: 0 0 2mm; }
   .lead { color: #444; margin-bottom: 4mm; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 2mm; }
-  td, th { text-align: left; vertical-align: top; padding: 1.4mm 2mm; border-bottom: 0.5pt solid #bbb; }
+  td, th { text-align: left; vertical-align: top; padding: 1.1mm 2mm; border-bottom: 0.5pt solid #bbb; }
   th { font-size: 9pt; text-transform: uppercase; letter-spacing: .04em; color: #555; }
   td:first-child { white-space: nowrap; font-weight: 600; }
   .dot { display: inline-block; width: 3.2mm; height: 3.2mm; border-radius: 50%; margin-right: 1.5mm; vertical-align: -0.4mm; border: 0.5pt solid #0003; }
@@ -35,8 +35,9 @@
 <table>
   <tr><th>You see</th><th>Meaning</th><th>What to do</th></tr>
   <tr><td><span class="dot g"></span>All good</td><td>Internet online, router answering.</td><td>Nothing.</td></tr>
-  <tr><td><span class="dot y"></span>A bit slow</td><td>Online, but answers are slow (high ping), or a Wi-Fi radio is off.</td><td>Wait a few minutes. If it stays, see Diagnose.</td></tr>
+  <tr><td><span class="dot y"></span>A bit slow</td><td>Online, but answers or name lookups are slow, or a Wi-Fi radio is off.</td><td>Wait a few minutes. If it stays, see Diagnose.</td></tr>
   <tr><td><span class="dot o"></span>No internet</td><td>The router is fine, but the line to the provider is down or not answering.</td><td>Usually the provider. Wait 5 min, then Actions &rsaquo; Reboot router.</td></tr>
+  <tr><td><span class="dot o"></span>Websites won't open</td><td>The internet answers, but name lookups (DNS) fail, so websites don't load.</td><td>Actions &rsaquo; Reconnect (hold). If it stays, reboot the router.</td></tr>
   <tr><td><span class="dot o"></span>Weak Wi-Fi here<br><span class="dot o"></span>Screen off Wi-Fi</td><td>The <b>screen's own</b> Wi-Fi signal is the problem. The network is probably fine.</td><td>Check a phone. Move the screen closer to the router or repeater.</td></tr>
   <tr><td><span class="dot r"></span>Router not answering</td><td>The screen has Wi-Fi but the router does not reply.</td><td>Check the router's lights. Unplug the router for 10 s if phones are offline too.</td></tr>
   <tr><td><span class="dot b"></span>Rebooting...</td><td>A router restart is running (about 1&frac12; minutes).</td><td>Wait.</td></tr>
@@ -48,7 +49,7 @@
   <tr><td>Home</td><td>Status at a glance and current usage.</td></tr>
   <tr><td>Devices</td><td>Everything connected, with signal bars. Tap a device to see details or to <b>block its internet</b> (needs the PIN). A red border means blocked.</td></tr>
   <tr><td>Diagnose</td><td>The chain Screen &rarr; Wi-Fi &rarr; Router &rarr; Line &rarr; Internet &rarr; DNS. A green tick is OK; the first red step is where the problem is. <b>Log</b> lists past outages (hold to clear).</td></tr>
-  <tr><td>Actions</td><td><b>Guest Wi-Fi</b> on/off, new guest password, QR code for visitors to scan. <b>Reconnect</b> the internet line. <b>Reboot router</b> (needs the PIN).</td></tr>
+  <tr><td>Actions</td><td><b>Guest Wi-Fi</b> on/off, new guest password, QR code for visitors to scan. <b>Reconnect</b> the internet line (hold the button 1.5 s; everyone is offline for a few seconds). <b>Reboot router</b> (needs the PIN).</td></tr>
   <tr><td>Settings</td><td>Brightness (never below 10 %), auto-dim, night window, screensaver delay, smileys, chime, router and screen info.</td></tr>
 </table>
 
@@ -58,7 +59,7 @@
     <ol>
       <li>Actions &rsaquo; Guest Wi-Fi &rsaquo; Turn on.</li>
       <li>Let them scan the QR code with the phone camera.</li>
-      <li>Afterwards: Turn off, or make a new password.</li>
+      <li>Afterwards: Turn off (hold), or make a new password (hold).</li>
     </ol>
   </div>
   <div class="box">

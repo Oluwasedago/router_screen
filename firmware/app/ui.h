@@ -76,6 +76,16 @@ struct State {
   bool lineKnown = false;         // lineDn/lineUp came from the router (else defaults)
 
   Rows aboutRouter, aboutScreen;
+  // Optional rating per aboutScreen row (same index): a coloured word such as
+  // "normal" or "low" in the row's corner. Level -1 or a shorter list = none.
+  std::vector<std::pair<int8_t, std::string>> aboutScreenRate;
+
+  // Start-up screen: shown from power-on until Wi-Fi, router and internet are
+  // known, so the screen is never blank or falsely alarming while it joins.
+  // Steps: Screen, Wi-Fi, Router, Internet. A touch hides it early.
+  bool starting = false;
+  std::string startText[4];
+  int8_t startLevel[4] = {-1, -1, -1, -1};  // -1 working, else model::Level
   std::string routerFoot = "From the router over TR-064";
   std::string screenFoot = "This screen";
   std::string devicesNote;  // small note top right of Devices (one page)
@@ -112,7 +122,8 @@ void toast(const char* text);
 void buttonPress();
 Power power();
 // Jump to a page by name (serial `page` command): home, devices, diagnose, log,
-// actions, guest, settings, speed, router, screen, saver. False if unknown.
+// actions, guest, settings, speed, router, screen, saver, start (the start-up
+// screen; any other page ends it). False if unknown.
 bool showPage(const char* name);
 bool showingDiagnose();
 bool showingLog();      // the outage log is on screen  // the Diagnose page is on screen (live times may redraw it)

@@ -45,6 +45,8 @@ const char* moodName(Mood m) {
 Mood MoodEngine::classify(const Observation& o) {
   if (!o.routerReachable) return Mood::Down;
   if (!o.wanUp || !o.internetOk) return Mood::Worried;
+  if (!o.dnsOk) return Mood::Worried;  // websites won't open, however good the ping
+  if (o.dnsMs >= kMehDnsMs) return Mood::Meh;
   // The simulator also lists "speed under half of normal" for meh. Router
   // counters show traffic, not capacity, so an idle line would look slow:
   // that rule is left out until there is a real throughput signal.
@@ -178,6 +180,62 @@ DiagnoseResult diagnose(const DiagnoseInput& in) {
   else if (netSlow || dnsSlow) r.verdict = Verdict::Slow;
   else r.verdict = Verdict::Ok;
   return r;
+}
+
+// ---- Screen link and outage conditions -----------------------------------------
+
+ScreenLink screenLink(bool wifiUp, int rssi, int lastRssi) {
+  if (!wifiUp) return lastRssi ? ScreenLink::Off : ScreenLink::Joining;
+  return rssi < kWeakDbm ? ScreenLink::Weak : ScreenLink::Ok;
+}
+
+EventConditions eventConditions(const EventInput& in) {
+  EventConditions c;
+  if (!in.everReached) return c;
+  const bool weak = in.wifiUp && in.rssi < kWeakDbm;
+  const bool router = in.wifiUp && in.routerReachable;
+  const bool up = in.haveWan && in.wanUp;
+  c.screenWifi = !in.wifiUp;
+  c.screenWeak = weak && !in.routerReachable;
+  c.routerSilent = in.wifiUp && !weak && !in.routerReachable && !in.rebooting;
+  c.lineDown = router && in.haveWan && !up && !in.rebooting;
+  c.noInternet = router && up && in.checksRun && !in.internetOk;
+  c.dnsFail = router && up && in.checksRun && in.internetOk && !in.dnsOk;
+  return c;
+}
+
+bool ApHop::update(bool silentOnGoodLink, uint32_t nowMs) {
+  if (!silentOnGoodLink) {
+    silentSince_ = 0;
+    return false;
+  }
+  if (!silentSince_) silentSince_ = nowMs ? nowMs : 1;
+  if (nowMs - silentSince_ < kSilentMs) return false;
+  if (hopped_ && nowMs - lastHop_ < kHopEveryMs) return false;
+  hopped_ = true;
+  lastHop_ = nowMs;
+  silentSince_ = 0;
+  return true;
+}
+
+// ---- Health ratings ----------------------------------------------------------
+
+Rating rateTemp(float c) {
+  if (c >= 80) return {Level::Bad, "hot"};
+  if (c >= 65) return {Level::Fair, "warm"};
+  return {Level::Good, "normal"};
+}
+
+Rating rateMemory(unsigned freeKb, unsigned lowestKb) {
+  if (freeKb < 20) return {Level::Bad, "very low"};
+  if (freeKb < 40 || lowestKb < 10) return {Level::Fair, "low"};
+  return {Level::Good, "good"};
+}
+
+Rating rateSignal(int dbm) {
+  if (dbm < kWeakDbm) return {Level::Bad, "weak"};
+  if (dbm < -67) return {Level::Fair, "fair"};
+  return {Level::Good, "strong"};
 }
 
 }  // namespace model

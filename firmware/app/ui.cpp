@@ -3,6 +3,7 @@
 // the card. The whole screen is rebuilt from State on page or theme changes
 // (cheap at this size); only live values are updated in place.
 #include "ui.h"
+#include "version.h"
 
 #include <lvgl.h>
 
@@ -249,6 +250,9 @@ struct {
   model::Mood shownMood = model::Mood::Happy;
   bool haveMood = false;
   std::string shownTitle;
+  lv_obj_t* startDot[4] = {};
+  lv_obj_t* startVal[4] = {};
+  bool startBuilt = false;
 } S;
 
 void resetLive() {
@@ -258,7 +262,18 @@ void resetLive() {
   S.lineLbl = nullptr;
   S.shownLineDn = S.shownLineUp = -2;
   for (auto& c : S.chipVal) c = nullptr;
+  for (auto& c : S.startDot) c = nullptr;
+  for (auto& c : S.startVal) c = nullptr;
   S.haveMood = false;
+}
+
+lv_color_t levelColour(int level) {
+  switch (level) {
+    case 0: return P.ok;
+    case 1: return P.warn;
+    case 2: return P.bad;
+    default: return P.info;
+  }
 }
 
 // ---- Hold-to-confirm (1.5 s) ----
@@ -286,6 +301,9 @@ void holdEvent(lv_event_t* e) {
         if (h->cb) h->cb();
       }
       break;
+    case LV_EVENT_SHORT_CLICKED:  // a quick tap does nothing: say why
+      if (!h->fired) toast("Hold the button to confirm");
+      break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
       lv_anim_delete(h->bar, nullptr);
@@ -308,7 +326,8 @@ void makeHold(lv_obj_t* btn, void (*cb)()) {
   lv_obj_add_flag(h->bar, LV_OBJ_FLAG_IGNORE_LAYOUT);
   lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_clip_corner(btn, true, 0);
-  for (auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_DELETE})
+  for (auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_SHORT_CLICKED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST,
+                    LV_EVENT_DELETE})
     lv_obj_add_event_cb(btn, holdEvent, code, h);
 }
 
@@ -972,8 +991,9 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
 }
 
 void buildActions(lv_obj_t* scr) {
-  lv_obj_t* a = actionCard(scr, 0, LV_SYMBOL_REFRESH, "Reconnect", "re-dial the line", 1);
-  onClick(a, [](lv_event_t*) {
+  // Reconnect drops everyone's internet for a few seconds: hold to confirm.
+  lv_obj_t* a = actionCard(scr, 0, LV_SYMBOL_REFRESH, "Reconnect", "hold to re-dial", 1);
+  makeHold(a, [] {
     if (S.cb.reconnect) S.cb.reconnect();
   });
   const bool pinSet = !S.st->rebootPin.empty();
@@ -1134,9 +1154,11 @@ void buildGuest(lv_obj_t* scr) {
     });
     return;
   }
-  const int cardH = 186, qr = 128;
+  // The code sits on its own white tile with a 16 px margin (about 4 modules,
+  // the quiet zone scanners expect), so it scans the same on the dark theme.
+  const int cardH = 186, qr = 120, tile = qr + 32;
   lv_obj_t* c = card(scr, kBodyX, kTop, kBodyW, cardH);
-  const int tw = kBodyW - 32 - qr - 12;
+  const int tw = kBodyW - 32 - tile - 8;
   labelAt(c, &lv_font_montserrat_10, P.mut, "NETWORK NAME", 16, 22);
   labelAt(c, &lv_font_montserrat_20, P.ink, st.guestSsid.c_str(), 16, 36, tw);
   labelAt(c, &lv_font_montserrat_10, P.mut, "PASSWORD", 16, 94);
@@ -1145,16 +1167,21 @@ void buildGuest(lv_obj_t* scr) {
   lv_label_set_long_mode(pw, LV_LABEL_LONG_WRAP);
 
   const std::string q = wifiQrText(st.guestSsid, st.guestPw);
-  lv_obj_t* code = lv_qrcode_create(c);
+  lv_obj_t* qt = plain(c);
+  lv_obj_set_size(qt, tile, tile);
+  lv_obj_set_pos(qt, kBodyW - 12 - tile, 10);
+  fill(qt, lv_color_white());
+  lv_obj_set_style_radius(qt, 10, 0);
+  lv_obj_t* code = lv_qrcode_create(qt);
   lv_qrcode_set_size(code, qr);
   lv_qrcode_set_dark_color(code, lv_color_black());
   lv_qrcode_set_light_color(code, lv_color_white());
   lv_qrcode_update(code, q.data(), q.size());
-  lv_obj_set_pos(code, kBodyW - 16 - qr, 14);
-  lv_obj_set_style_border_color(code, lv_color_white(), 0);
-  lv_obj_set_style_border_width(code, 4, 0);
+  lv_obj_center(code);
   lv_obj_t* scan = label(c, &lv_font_montserrat_10, P.mut, "Scan to join");
-  lv_obj_set_pos(scan, kBodyW - 16 - qr / 2 - 30, 14 + qr + 10);
+  lv_obj_set_width(scan, tile);
+  lv_obj_set_style_text_align(scan, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(scan, kBodyW - 12 - tile, 10 + tile + 6);
 
   const int barY = kTop + cardH + 10;
   char gn[32];
@@ -1162,14 +1189,24 @@ void buildGuest(lv_obj_t* scr) {
   else if (st.guestCount == 0) snprintf(gn, sizeof gn, "No guests connected");
   else snprintf(gn, sizeof gn, "%d guest%s connected", st.guestCount, st.guestCount == 1 ? "" : "s");
   labelAt(scr, &lv_font_montserrat_12, P.mut, gn, kBodyX + 2, barY + 12, kBodyW - 150 - 10 - 90 - 8);
-  lv_obj_t* off = pill(scr, 90, 38, P.s1, P.ink, "Turn off");
-  if (!P.dark) {
+  lv_obj_t* off = plain(scr);
+  lv_obj_set_size(off, 90, 38);
+  fill(off, P.s1);
+  lv_obj_set_style_radius(off, LV_RADIUS_CIRCLE, 0);
+  lv_obj_t* offl = label(off, &lv_font_montserrat_12, P.ink, "Turn off");
+  lv_obj_align(offl, LV_ALIGN_CENTER, 0, -6);
+  lv_obj_t* offs = label(off, &lv_font_montserrat_10, P.mut, "hold 1.5 s");
+  lv_obj_align(offs, LV_ALIGN_CENTER, 0, 9);
+  if (P.dark) {
+    lv_obj_set_style_border_color(off, P.line, 0);
+    lv_obj_set_style_border_width(off, 1, 0);
+  } else {
     lv_obj_set_style_shadow_width(off, 10, 0);
     lv_obj_set_style_shadow_opa(off, 22, 0);
     lv_obj_set_style_shadow_color(off, P.ink, 0);
   }
   lv_obj_set_pos(off, kBodyX + kBodyW - 150 - 10 - 90, barY);
-  onClick(off, [](lv_event_t*) {
+  makeHold(off, [] {  // turning it off disconnects every guest
     if (S.cb.guestToggle) S.cb.guestToggle();
   });
   lv_obj_t* np = plain(scr);
@@ -1326,9 +1363,9 @@ void buildSettings(lv_obj_t* scr) {
   y = kTop + 16;
   settingRow(scr, x1, y, colW, LV_SYMBOL_DOWN, "Auto-dim", &st.autoDim);
   settingRow(scr, x1, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Night window", &st.nightOn);
-  settingRow(scr, x1, y + 74, colW, LV_SYMBOL_SHUFFLE, "Wake on knock", &st.wakeKnock);
-  settingRow(scr, x1, y + 111, colW, LV_SYMBOL_BELL, "Wake on alert", &st.wakeAlert);
-  settingRow(scr, x1, y + 148, colW, LV_SYMBOL_VOLUME_MAX, "Chime", &st.chime);
+  settingRow(scr, x1, y + 74, colW, LV_SYMBOL_BELL, "Wake on alert", &st.wakeAlert);
+  // "Wake on knock" and the sound settings come back when the IMU and the
+  // speaker are driven (roadmap Phase 1/5); a switch that does nothing is a bug.
 
   linkCard(scr, 0, LV_SYMBOL_CHARGE, "Speed", Sub::Speed);
   linkCard(scr, 1, LV_SYMBOL_WIFI, "Router", Sub::AboutRouter);
@@ -1403,7 +1440,8 @@ void buildSpeed(lv_obj_t* scr) {
   }
 }
 
-void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
+void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale,
+                const std::vector<std::pair<int8_t, std::string>>* rate = nullptr) {
   const int n = static_cast<int>(rows.size()), nr = (n + 1) / 2, gap = 6;
   const int h = kBodyBottom - kTop - 20;
   const int rh = (h - gap * (nr - 1)) / nr, colW = (kBodyW - 8) / 2;
@@ -1413,6 +1451,17 @@ void buildAbout(lv_obj_t* scr, const Rows& rows, const char* foot, bool stale) {
     if (stale) lv_obj_set_style_opa(c, 102, 0);
     lv_obj_t* k = labelAt(c, &lv_font_montserrat_10, P.mut, rows[i].first.c_str(), 12, rh / 2 - 15);
     lv_obj_set_style_text_letter_space(k, 1, 0);
+    // Rating ("normal", "low") in the key line's right corner, with a dot.
+    if (rate && i < static_cast<int>(rate->size()) && (*rate)[i].first >= 0) {
+      const lv_color_t rc = levelColour((*rate)[i].first);
+      lv_obj_t* w = label(c, &lv_font_montserrat_10, rc, (*rate)[i].second.c_str());
+      lv_obj_set_style_text_letter_space(w, 1, 0);
+      lv_obj_align(w, LV_ALIGN_TOP_RIGHT, -12, rh / 2 - 15);
+      lv_obj_t* d = box(c, 0, 0, 7, 7);
+      fill(d, rc);
+      lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+      lv_obj_align_to(d, w, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+    }
     const char* val = rows[i].second.c_str();
     lv_point_t vsz;
     lv_text_get_size(&vsz, val, &lv_font_montserrat_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
@@ -1495,6 +1544,52 @@ bool inNight() {
   return m >= 22 * 60 || m < 6 * 60 + 30;  // default night window 22:00-06:30
 }
 
+// ---- Start-up screen ----
+// From power-on until Wi-Fi, router and internet are known: a checklist
+// instead of a blank screen or a false "router not answering".
+constexpr const char* kStartSteps[4] = {"Screen", "Wi-Fi", "Router", "Internet"};
+
+void updateStartup() {
+  const State& st = *S.st;
+  for (int i = 0; i < 4; ++i) {
+    if (!S.startVal[i]) continue;
+    const lv_color_t c = levelColour(st.startLevel[i]);
+    if (strcmp(lv_label_get_text(S.startVal[i]), st.startText[i].c_str()) != 0)
+      lv_label_set_text(S.startVal[i], st.startText[i].c_str());
+    lv_obj_set_style_text_color(S.startVal[i], st.startLevel[i] < 0 ? P.mut : c, 0);
+    fill(S.startDot[i], c);
+    // Working steps pulse (dim on odd half-seconds) so the screen visibly lives.
+    const bool dim = st.startLevel[i] < 0 && (S.now / 500) % 2;
+    lv_obj_set_style_bg_opa(S.startDot[i], dim ? LV_OPA_30 : LV_OPA_COVER, 0);
+  }
+}
+
+void buildStartup(lv_obj_t* scr) {
+  lv_obj_t* t = label(scr, &lv_font_montserrat_28, P.ink, "Router Screen");
+  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
+  lv_obj_t* v = label(scr, &lv_font_montserrat_14, P.mut, "Starting up  -  " FW_VERSION);
+  lv_obj_align(v, LV_ALIGN_TOP_MID, 0, 66);
+  constexpr int cw = 320, rowH = 44, ch = 4 * rowH + 12;
+  lv_obj_t* c = card(scr, (kW - cw) / 2, 98, cw, ch, 14);
+  for (int i = 0; i < 4; ++i) {
+    const int y = 6 + i * rowH;
+    lv_obj_t* d = box(c, 18, y + rowH / 2 - 6, 12, 12);
+    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    S.startDot[i] = d;
+    labelAt(c, &lv_font_montserrat_16, P.ink, kStartSteps[i], 42, y + rowH / 2 - 10);
+    lv_obj_t* val = labelAt(c, &lv_font_montserrat_14, P.mut, "", 140, y + rowH / 2 - 8, cw - 140 - 18);
+    lv_obj_set_style_text_align(val, LV_TEXT_ALIGN_RIGHT, 0);
+    S.startVal[i] = val;
+    if (i) {
+      lv_obj_t* ln = box(c, 16, y, cw - 32, 1);
+      fill(ln, P.line);
+    }
+  }
+  lv_obj_t* h = label(scr, &lv_font_montserrat_12, P.mut, "Tap to skip");
+  lv_obj_align(h, LV_ALIGN_BOTTOM_MID, 0, -12);
+  updateStartup();
+}
+
 void doRebuild() {
   S.needRebuild = false;
   const bool dark = S.st->dark || inNight() || S.power != Power::Active;
@@ -1505,6 +1600,11 @@ void doRebuild() {
   resetLive();
   lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
   fill(scr, P.bg);
+  S.startBuilt = S.st->starting;
+  if (S.st->starting) {
+    buildStartup(scr);
+    return;
+  }
   if (S.power != Power::Active) {
     buildSaver(scr);
     return;
@@ -1529,7 +1629,8 @@ void doRebuild() {
       if (S.sub == Sub::Speed) buildSpeed(scr);
       else if (S.sub == Sub::AboutRouter)
         buildAbout(scr, S.st->aboutRouter, S.st->routerFoot.c_str(), S.st->routerStale);
-      else if (S.sub == Sub::AboutScreen) buildAbout(scr, S.st->aboutScreen, S.st->screenFoot.c_str(), false);
+      else if (S.sub == Sub::AboutScreen)
+        buildAbout(scr, S.st->aboutScreen, S.st->screenFoot.c_str(), false, &S.st->aboutScreenRate);
       else buildSettings(scr);
       break;
   }
@@ -1582,6 +1683,9 @@ void buttonPress() {
 
 bool showPage(const char* n) {
   S.lastTouch = lv_tick_get();
+  S.st->starting = !strcmp(n, "start");
+  S.needRebuild = true;
+  if (S.st->starting) return true;
   if (!strcmp(n, "saver")) {
     S.forcedSaver = true;
     S.power = Power::Saver;
@@ -1609,6 +1713,11 @@ bool showingLog() { return S.power == Power::Active && S.page == Page::Diagnose 
 void refresh() {
   State& st = *S.st;
   const HomeData& d = st.home;
+  if (st.starting != S.startBuilt) S.needRebuild = true;
+  if (S.startBuilt) {
+    updateStartup();
+    return;
+  }
   if (S.clock && strcmp(lv_label_get_text(S.clock), d.clock) != 0) lv_label_set_text(S.clock, d.clock);
 
   if (S.power != Power::Active) {
@@ -1664,6 +1773,7 @@ void tick(uint32_t nowMs) {
   const int saverS = st.saverAfterS;
   const uint32_t dimAfter = saverS * 1000u, offAfter = (saverS + 90) * 1000u;
   Power p = Power::Active;
+  if (st.starting) S.lastTouch = nowMs;  // no saver over the start-up screen
   if (S.forcedSaver) p = Power::Saver;
   if (st.autoDim) {
     if (idle >= dimAfter) p = Power::Saver;
@@ -1689,6 +1799,12 @@ bool touch(bool pressed, uint32_t nowMs) {
   }
   if (S.swallow) return true;
   S.lastTouch = nowMs;
+  if (S.st->starting) {  // a tap skips the start-up screen
+    S.st->starting = false;
+    S.swallow = true;
+    S.needRebuild = true;
+    return true;
+  }
   if (S.power != Power::Active) {  // first touch only wakes
     S.forcedSaver = false;
     S.power = Power::Active;
