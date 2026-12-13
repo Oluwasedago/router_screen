@@ -71,6 +71,8 @@ void checkNow();
 
 void begin();
 Snapshot snapshot();
+// Unused stack (bytes) of the polling and checks tasks, -1 if not started.
+void stackFree(int& poll, int& checks);
 void request(Action a, const std::string& arg = "");
 
 }  // namespace net

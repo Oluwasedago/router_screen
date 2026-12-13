@@ -62,6 +62,10 @@ bool down(tr064::Result r) {
 // requests). The router counts as silent after 3 failures in a row (~10 s).
 constexpr int kDownAfter = 3;
 int g_failsInRow = 0;
+// A refused login is retried with growing pauses (4 s .. 60 s), not every 2 s:
+// each try is a failed login in the router's event log, and FRITZ!OS slows
+// down logins after repeated failures.
+uint32_t g_authWaitMs = 0;
 uint32_t g_offSince = 0, g_lastBegin = 0;  // Wi-Fi rejoin watchdog (pollTask)
 
 void markResult(tr064::Result r) {
@@ -85,7 +89,7 @@ void markResult(tr064::Result r) {
 // DNS: one A query sent straight to the DNS server the router handed out, for
 // a rotating list of names. lwip's own resolver caches answers, which would
 // hide a broken DNS; a raw query does not.
-TaskHandle_t g_checksTask = nullptr;
+TaskHandle_t g_checksTask = nullptr, g_pollTask = nullptr;
 
 struct PingRun {
   SemaphoreHandle_t done;
@@ -338,6 +342,12 @@ void pollTask(void*) {
     tr064::DeviceInfo info;
     tr064::Result r = c.getDeviceInfo(info);
     markResult(r);
+    if (r == tr064::Result::AuthFailed) {
+      g_authWaitMs = g_authWaitMs ? std::min<uint32_t>(g_authWaitMs * 2, 60000) : 4000;
+      Serial.printf("router: login refused, next try in %lu s\n", static_cast<unsigned long>(g_authWaitMs / 1000));
+    } else if (r == tr064::Result::Ok) {
+      g_authWaitMs = 0;
+    }
     if (r == tr064::Result::Ok) {
       const bool reset = !first && info.uptimeSeconds < prevUptime;
       prevUptime = info.uptimeSeconds;
@@ -345,6 +355,7 @@ void pollTask(void*) {
       if (reset) {
         g_rxMeter.reset();
         g_txMeter.reset();
+        c.reset();  // services may move after a router firmware update: discover again
         lastLink = lastHosts = lastWlan = lastGuestPw = lastBlocks = 0;  // re-read everything
       }
       edit([&](Snapshot& s) {
@@ -493,9 +504,10 @@ void pollTask(void*) {
 
     if (!counted) edit([](Snapshot& s) { ++s.polls; });
     const uint32_t spent = millis() - t0;
-    if (spent < kPollMs) {
+    const uint32_t period = std::max(kPollMs, g_authWaitMs);
+    if (spent < period) {
       // Wait for the next poll, but run user actions at once.
-      if (xQueueReceive(g_q, &q, pdMS_TO_TICKS(kPollMs - spent)) == pdTRUE) runAction(q);
+      if (xQueueReceive(g_q, &q, pdMS_TO_TICKS(period - spent)) == pdTRUE) runAction(q);
     }
   }
 }
@@ -536,8 +548,13 @@ void begin() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   // The router as time server first (works once it has internet time), then public pools.
   configTzTime(kTz, ROUTER_HOST, "pool.ntp.org", "time.cloudflare.com");
-  xTaskCreatePinnedToCore(pollTask, "tr064", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(pollTask, "tr064", 12288, nullptr, 1, &g_pollTask, 0);
   xTaskCreatePinnedToCore(checksTask, "checks", 6144, nullptr, 1, &g_checksTask, 0);
+}
+
+void stackFree(int& poll, int& checks) {
+  poll = g_pollTask ? static_cast<int>(uxTaskGetStackHighWaterMark(g_pollTask)) : -1;
+  checks = g_checksTask ? static_cast<int>(uxTaskGetStackHighWaterMark(g_checksTask)) : -1;
 }
 
 void checkNow() {

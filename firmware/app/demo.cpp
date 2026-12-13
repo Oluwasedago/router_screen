@@ -8,7 +8,7 @@
 
 namespace demo {
 
-const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot"};
+const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns"};
 
 int sceneFor(const char* name) {
   for (int i = 0; i < kSceneCount; ++i)
@@ -60,8 +60,9 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   h.title.clear();
   // Live-looking usage: a slow swell between light and busy.
   const double t = now / 1000.0;
-  g_tgtDn = g_demo == 3 || g_demo >= 5 ? 0 : 18 + 14 * sin(t / 3.0) + 4 * sin(t * 1.7);
-  g_tgtUp = g_demo == 3 || g_demo >= 5 ? 0 : 2.5 + 1.5 * sin(t / 2.3);
+  const bool idle = g_demo == 3 || g_demo == 5 || g_demo == 6 || g_demo == 7;
+  g_tgtDn = idle ? (g_demo == 7 ? 0.4 : 0) : 18 + 14 * sin(t / 3.0) + 4 * sin(t * 1.7);
+  g_tgtUp = idle ? (g_demo == 7 ? 0.1 : 0) : 2.5 + 1.5 * sin(t / 2.3);
   for (int i = 0; i < 5; ++i) g_st.check[i] = Check::Ok;
   const char* ok[5] = {"Wi-Fi OK", "answers", "113/41", "9 ms", "11 ms"};
   for (int i = 0; i < 5; ++i) g_st.checkText[i] = ok[i];
@@ -118,6 +119,16 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       for (int i = 2; i < 5; ++i) g_st.check[i] = Check::Unknown, g_st.checkText[i] = "unknown";
       g_st.verdict = "Wait for the router to finish restarting.";
       break;
+    case 7:
+      h.mood = Mood::Worried;
+      h.title = "Websites won't open";
+      h.moodSub = "DNS lookups fail; the internet itself is fine - 12:04";
+      h.saverStatus = "DNS failing - 12:04";
+      g_st.check[4] = Check::Bad;
+      g_st.checkText[4] = "no answer";
+      g_st.verdict = "The internet answers, but name lookups (DNS) fail, so websites will not open. "
+                     "Try Reconnect; if it stays, restart the router.";
+      break;
     default:
       h.mood = Mood::Happy;
       h.moodSub = "DSL online - ping 9 ms - router up 2d 04h 17m";
@@ -130,10 +141,11 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
                       {"Internet", "Connected"}, {"WAN address", "203.0.113.24"}, {"Router address", "192.168.178.1"},
                       {"Wi-Fi", "Home Wi-Fi + guest"}, {"Speed bars", "log scale to usable"},
                       {"Ping", "9 ms (1.1.1.1)"}, {"DNS", "11 ms (router)"}, {"Last answer", "just now"}};
-  g_st.aboutScreen = {{"Board", "Waveshare ESP32-S3 3.5\" (-C)"}, {"Firmware", "v0.3"},
+  g_st.aboutScreen = {{"Board", "Waveshare 3.5\" -C"}, {"Firmware", "v0.4"},
                       {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm"}, {"Time source", "NTP - synced"},
                       {"Power", "USB-C - 5 V"}, {"Backlight", std::to_string(g_st.brightness) + " %"},
-                      {"Screensaver", "after 30 s, clock stays on"}, {"Polling", "every 2 s"}, {"Router login", "ok"}};
+                      {"Screensaver", "after 30 s, clock stays on"}, {"Polling", "every 2 s"},
+                      {"Last start", "power on or RST"}, {"Memory", "142 KB free (low 118)"}, {"Router login", "ok"}};
   g_st.logRows = {{"Sat 12 Dec  18:54:10", "Internet line down", "6 min 12 s", false, true},
                   {"Sat 12 Dec  18:47:55", "Router restarted", "", false, false},
                   {"Sat 12 Dec  16:20:31", "Screen Wi-Fi too weak", "48 s", false, false},

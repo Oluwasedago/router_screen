@@ -15,6 +15,7 @@ A small ESP32-S3 touch screen that shows the real status of a home router. Read 
 - Never present unverified hardware or router facts as confirmed. Items in `docs/hardware.md` and `docs/router-tr064.md` are expected, not verified, until tested.
 - No secrets in git. Real values go in `firmware/include/secrets.h` (ignored). Keep example data anonymous.
 - The gauges show live traffic from router counters, not a speed test (the ESP32 cannot saturate a fast line).
+- Protect the flash: no NVS or flash writes in a loop or on every sample; throttle and batch (see `model::OutageLog`).
 - Match the UI to `docs/ui-spec.md`. Check UI changes with `python tools/ui_render/build.py` (no board needed) before flashing; publish only demo-mode images, never live ones (real names and addresses).
 
 ## Working across Claude sessions
@@ -43,12 +44,12 @@ Rules:
    - Ping (1.1.1.1, then 8.8.8.8) and a raw DNS query to the router's DNS every 10 s in their own task: 7-11 ms on the board.
    - Devices: signal bars from WLAN 1-3 associations (`X_AVM-DE_SignalStrength`, 60/35 = 3/2 bars), guest count from WLAN 4. Per-device internet block via `X_AVM-DE_HostFilter` behind the PIN; verified on the PC (IPv4 and IPv6 cut within 3 s, restored on unblock).
    - Reboot and block need the PIN pad (`REBOOT_PIN`; empty disables reboot; 3 wrong tries lock it). User-verified: PIN pad and lock, guest toggle.
-   - Outage log `app/eventlog.*`: up to 60 events in NVS, Diagnose > Log. Types: line down, internet, DNS, router silent, screen Wi-Fi lost, screen Wi-Fi weak, router restart, reboot from screen.
+   - Outage log `app/eventlog.*`: up to 60 events in NVS, Diagnose > Log. Types: line down, internet, DNS, router silent, screen Wi-Fi lost, screen Wi-Fi weak, router restart, reboot from screen, screen restart (with reason). Rules in `model::OutageLog` (host-tested).
    - Wi-Fi: joins the strongest AP with the SSID; re-picks after 2 min below -80 dBm; rejoins after 20 s off Wi-Fi (the stack's own reconnect gave up once when the repeater restarted). The router counts as silent only after 3 failed polls; a weak or lost screen link shows amber "Weak Wi-Fi here" / "Screen off Wi-Fi". On the desk: -78 to -84 dBm from the router, -31 dBm via the repeater.
    - Settings persist in NVS. Brightness never below 10 %. Saver: Lato clock 168 px with the mood face, backlight max 25 % day / 12 % night, delay the same day and night.
    - BOOT button: short = clock/wake, 3 s = restart, 10 s = factory reset (settings and log). Coded, not yet pressed by the user.
    - `tools/make_stickers.py` prints main Wi-Fi stickers (PDF, outside the repo). `docs/print/` has the manual and the button labels.
-5. Next ideas: Wi-Fi setup on the screen instead of `secrets.h`, wake on knock, chime, mount.
+5. Upgrade plan from the 2026-12-13 audit, approved by the user, in `docs/roadmap.md`: Phase 0 reliability and safety is coded and host-tested, not yet flashed to the board (v0.4: loop watchdog, restart reasons, flap-merged and throttled log writes, DNS in the mood, login backoff, hold-to-confirm and cooldowns, QR quiet zone). Next: Phase 1 monitoring (loss, jitter, DNS model, history, RTC, sound alerts with quiet hours), then the Phase 2 redesign from the approved mockups. Keep the left rail. Only this FRITZ!Box: no multi-router work.
 
 ## Open questions
 - On the board: PCB revision (V1/V2, label inside the case), final rotation (1 or 3, by mounting), lowest usable backlight level, IMU interrupt wiring (V2 schematic: IMU INT1 and SD card-detect share expander pin 3 through R60, a 0R/NC option; check which is fitted).

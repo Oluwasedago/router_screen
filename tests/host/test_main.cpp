@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "model.h"
+#include "outage_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
 #include "tr064_digest.h"
@@ -390,6 +391,153 @@ static void testDiagnose() {
   CHECK(model::diagnose(dns).verdict == model::Verdict::DnsDown);
 }
 
+static void testMoodDns() {
+  using model::Mood;
+  model::Observation o;
+  o.routerReachable = o.wanUp = true;
+  o.latencyMs = 9;
+  o.dnsMs = 30;
+  CHECK(model::MoodEngine::classify(o) == Mood::Happy);
+  o.dnsMs = 260;  // slow lookups: websites open late
+  CHECK(model::MoodEngine::classify(o) == Mood::Meh);
+  o.dnsOk = false;  // a perfect ping must not hide failing DNS
+  o.dnsMs = -1;
+  CHECK(model::MoodEngine::classify(o) == Mood::Worried);
+  model::DiagnoseInput d;
+  d.internetMs = 9;
+  d.dnsMs = 226;  // the slowest normal lookup seen on the real line
+  CHECK(model::diagnose(d).verdict == model::Verdict::Ok);
+}
+
+static void testScreenLinkAndEvents() {
+  using model::ScreenLink;
+  CHECK(model::screenLink(false, 0, 0) == ScreenLink::Joining);
+  CHECK(model::screenLink(false, 0, -60) == ScreenLink::Off);
+  CHECK(model::screenLink(true, -83, -83) == ScreenLink::Weak);
+  CHECK(model::screenLink(true, -40, -40) == ScreenLink::Ok);
+
+  model::EventInput in;
+  in.wifiUp = in.routerReachable = in.haveWan = in.wanUp = in.checksRun = in.internetOk = in.dnsOk = true;
+  in.rssi = -40;
+  model::EventConditions c = model::eventConditions(in);
+  CHECK(!c.screenWifi && !c.routerSilent && !c.lineDown);  // before the router was ever reached: nothing
+  in.everReached = true;
+  c = model::eventConditions(in);
+  CHECK(!c.screenWifi && !c.screenWeak && !c.routerSilent && !c.lineDown && !c.noInternet && !c.dnsFail);
+  in.routerReachable = false;  // router silent on a good link
+  c = model::eventConditions(in);
+  CHECK(c.routerSilent && !c.screenWeak);
+  in.rssi = -83;  // same, but on a weak link: the screen's problem
+  c = model::eventConditions(in);
+  CHECK(c.screenWeak && !c.routerSilent);
+  in.rssi = -40;
+  in.rebooting = true;  // reboot in progress: not an outage
+  CHECK(!model::eventConditions(in).routerSilent);
+  in.rebooting = false;
+  in.routerReachable = true;
+  in.wanUp = false;
+  c = model::eventConditions(in);
+  CHECK(c.lineDown && !c.noInternet && !c.dnsFail);
+  in.wanUp = true;
+  in.dnsOk = false;
+  c = model::eventConditions(in);
+  CHECK(c.dnsFail && !c.noInternet);
+  in.internetOk = false;  // nothing answers: internet, not DNS
+  c = model::eventConditions(in);
+  CHECK(c.noInternet && !c.dnsFail);
+  in.wifiUp = false;
+  c = model::eventConditions(in);
+  CHECK(c.screenWifi && !c.routerSilent && !c.lineDown && !c.noInternet);
+}
+
+static void testOutageLog() {
+  using model::EventType;
+  using model::OutageLog;
+  const uint32_t ep = 1800000000;  // some epoch second
+  // Debounce, duration, back-dated start
+  {
+    OutageLog l;
+    l.track(EventType::LineDown, true, 0, ep, 4);
+    l.track(EventType::LineDown, true, 3000, ep + 3, 4);
+    CHECK(l.oldestFirst().empty());  // not yet 4 s
+    l.track(EventType::LineDown, true, 4000, ep + 4, 4);
+    CHECK(l.oldestFirst().size() == 1 && l.oldestFirst()[0].open && l.oldestFirst()[0].start == ep);
+    l.track(EventType::LineDown, false, 30000, ep + 30, 4);
+    l.track(EventType::LineDown, false, 34000, ep + 34, 4);
+    CHECK(!l.oldestFirst()[0].open && l.oldestFirst()[0].dur == 30);
+  }
+  // A flap within a minute reopens the same event instead of adding one
+  {
+    OutageLog l;
+    uint32_t t = 0;
+    for (int i = 0; i < 20; ++i) {  // bad 10 s, good 10 s, twenty times
+      l.track(EventType::NoInternet, true, t, ep + t / 1000, 0);
+      t += 10000;
+      l.track(EventType::NoInternet, false, t, ep + t / 1000, 0);
+      t += 10000;
+    }
+    CHECK(l.oldestFirst().size() == 1);
+    CHECK(!l.oldestFirst()[0].open && l.oldestFirst()[0].dur == 390);  // first drop to last return
+    t += 70000;  // more than a minute later: a new outage
+    l.track(EventType::NoInternet, true, t, ep + t / 1000, 0);
+    CHECK(l.oldestFirst().size() == 2 && l.oldestFirst()[1].open);
+  }
+  // Save throttle: one burst saved after 15 s, then at most every 2 min
+  {
+    OutageLog l;
+    CHECK(!l.saveDue(0));
+    l.instant(EventType::RouterRestart, 1000, ep);
+    CHECK(!l.saveDue(10000));
+    CHECK(l.saveDue(16000));
+    l.markSaved(16000);
+    l.instant(EventType::RouterRestart, 20000, ep);
+    CHECK(!l.saveDue(60000));
+    CHECK(!l.saveDue(135000));
+    CHECK(l.saveDue(136000));
+    // Constant flapping for a day: at most one save per 2 min
+    OutageLog f;
+    int saves = 0;
+    for (uint32_t t = 0; t < 86400000u; t += 10000) {
+      f.track(EventType::DnsFail, (t / 10000) % 2 == 0, t, ep + t / 1000, 0);
+      f.track(EventType::NoInternet, (t / 90000) % 2 == 0, t, ep + t / 1000, 0);  // 90 s cycles: new events
+      if (f.saveDue(t)) {
+        f.markSaved(t);
+        ++saves;
+      }
+    }
+    CHECK(saves <= 721);
+    CHECK(static_cast<int>(f.oldestFirst().size()) <= OutageLog::kMax);
+  }
+  // Ring: oldest dropped, the open entry still tracked after the shift
+  {
+    OutageLog l;
+    l.track(EventType::LineDown, true, 0, ep, 0);
+    for (int i = 0; i < OutageLog::kMax + 5; ++i) l.instant(EventType::RouterRestart, 1000 + i, ep);
+    CHECK(static_cast<int>(l.oldestFirst().size()) == OutageLog::kMax);
+    l.track(EventType::LineDown, false, 50000, ep + 50, 0);  // its entry was dropped: no crash, no change
+    for (const auto& e : l.oldestFirst()) CHECK(e.type == EventType::RouterRestart);
+  }
+  // Events before the clock is set get their time once it is known
+  {
+    OutageLog l;
+    l.instant(EventType::ScreenRestart, 500, 0, static_cast<uint8_t>(model::RestartKind::Watchdog));
+    CHECK(l.oldestFirst()[0].start == 0);
+    l.timeKnown(20500, ep);
+    CHECK(l.oldestFirst()[0].start == ep - 20);
+    CHECK_EQ_STR(model::eventName(EventType::ScreenRestart, l.oldestFirst()[0].detail),
+                 "Screen restarted by its watchdog");
+    // Loaded entries: open ones are closed, unknown times stay unknown
+    std::vector<model::LogEntry> saved = l.oldestFirst();
+    saved.push_back({});
+    saved.back().open = true;
+    OutageLog r;
+    r.load(saved);
+    CHECK(r.oldestFirst().size() == 2 && !r.oldestFirst()[1].open);
+    r.timeKnown(1000, ep);
+    CHECK(r.oldestFirst()[1].start == 0);
+  }
+}
+
 // ---- integration tests against tools/mock_router --------------------------
 
 static bool setScenario(SocketTransport& t, const char* name) {
@@ -513,6 +661,9 @@ int main(int argc, char** argv) {
   testMood();
   testScale();
   testDiagnose();
+  testMoodDns();
+  testScreenLinkAndEvents();
+  testOutageLog();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

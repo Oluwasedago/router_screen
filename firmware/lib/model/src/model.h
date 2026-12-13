@@ -45,12 +45,15 @@ struct Observation {
   int latencyMs = -1;            // internet ping time, -1 if unknown
   bool radiosOn = true;          // all Wi-Fi radios that should be on are on
   bool routerUptimeReset = false;  // uptime went down since the last sample
+  bool dnsOk = true;             // name lookups answer (true if not measured)
+  int dnsMs = -1;                // lookup time, -1 if unknown
 };
 
 class MoodEngine {
  public:
   static constexpr int kAgreeSamples = 3;           // docs: change after 3 agreeing samples
   static constexpr int kMehLatencyMs = 60;          // happy needs latency under 60 ms
+  static constexpr int kMehDnsMs = 250;             // lookups this slow make websites open late
   static constexpr uint32_t kRebootHoldMs = 180000;  // show "rebooting" for up to 3 min
 
   // Mood for one sample, without hysteresis.
@@ -107,8 +110,38 @@ struct DiagnoseResult {
 };
 
 constexpr int kSlowInternetMs = 60;  // warn at or above (matches the mood rule)
-constexpr int kSlowDnsMs = 100;      // warn at or above (assumption; tune on the real line)
+// Warn at or above. Uncached lookups through the router took 6-226 ms on the
+// real line (2026-12-12), so 100 ms flagged normal ones; 250 matches the mood.
+constexpr int kSlowDnsMs = 250;
 
 DiagnoseResult diagnose(const DiagnoseInput& in);
+
+// ---- This screen's own Wi-Fi link -------------------------------------------
+
+// Below this the screen's own link drops router answers (seen at -80..-84 dBm).
+constexpr int kWeakDbm = -78;
+enum class ScreenLink { Ok, Joining, Off, Weak };
+// lastRssi: signal while last connected, 0 = never connected since boot.
+ScreenLink screenLink(bool wifiUp, int rssi, int lastRssi);
+
+// ---- Outage conditions (what the outage log tracks) -------------------------
+
+struct EventInput {
+  bool everReached = false;  // the router answered at least once since boot
+  bool wifiUp = false;
+  int rssi = 0;
+  bool routerReachable = false;
+  bool rebooting = false;
+  bool haveWan = false, wanUp = false;
+  bool checksRun = false, internetOk = false, dnsOk = false;
+};
+struct EventConditions {
+  bool screenWifi = false, screenWeak = false, routerSilent = false;
+  bool lineDown = false, noInternet = false, dnsFail = false;
+};
+// One condition per cause; a weak screen link is the screen's problem and is
+// never logged as the router's. Nothing is logged before the router was first
+// reached (joining Wi-Fi at start-up is not an outage).
+EventConditions eventConditions(const EventInput& in);
 
 }  // namespace model

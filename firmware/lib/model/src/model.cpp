@@ -45,6 +45,8 @@ const char* moodName(Mood m) {
 Mood MoodEngine::classify(const Observation& o) {
   if (!o.routerReachable) return Mood::Down;
   if (!o.wanUp || !o.internetOk) return Mood::Worried;
+  if (!o.dnsOk) return Mood::Worried;  // websites won't open, however good the ping
+  if (o.dnsMs >= kMehDnsMs) return Mood::Meh;
   // The simulator also lists "speed under half of normal" for meh. Router
   // counters show traffic, not capacity, so an idle line would look slow:
   // that rule is left out until there is a real throughput signal.
@@ -178,6 +180,28 @@ DiagnoseResult diagnose(const DiagnoseInput& in) {
   else if (netSlow || dnsSlow) r.verdict = Verdict::Slow;
   else r.verdict = Verdict::Ok;
   return r;
+}
+
+// ---- Screen link and outage conditions -----------------------------------------
+
+ScreenLink screenLink(bool wifiUp, int rssi, int lastRssi) {
+  if (!wifiUp) return lastRssi ? ScreenLink::Off : ScreenLink::Joining;
+  return rssi < kWeakDbm ? ScreenLink::Weak : ScreenLink::Ok;
+}
+
+EventConditions eventConditions(const EventInput& in) {
+  EventConditions c;
+  if (!in.everReached) return c;
+  const bool weak = in.wifiUp && in.rssi < kWeakDbm;
+  const bool router = in.wifiUp && in.routerReachable;
+  const bool up = in.haveWan && in.wanUp;
+  c.screenWifi = !in.wifiUp;
+  c.screenWeak = weak && !in.routerReachable;
+  c.routerSilent = in.wifiUp && !weak && !in.routerReachable && !in.rebooting;
+  c.lineDown = router && in.haveWan && !up && !in.rebooting;
+  c.noInternet = router && up && in.checksRun && !in.internetOk;
+  c.dnsFail = router && up && in.checksRun && in.internetOk && !in.dnsOk;
+  return c;
 }
 
 }  // namespace model

@@ -286,6 +286,9 @@ void holdEvent(lv_event_t* e) {
         if (h->cb) h->cb();
       }
       break;
+    case LV_EVENT_SHORT_CLICKED:  // a quick tap does nothing: say why
+      if (!h->fired) toast("Hold the button to confirm");
+      break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
       lv_anim_delete(h->bar, nullptr);
@@ -308,7 +311,8 @@ void makeHold(lv_obj_t* btn, void (*cb)()) {
   lv_obj_add_flag(h->bar, LV_OBJ_FLAG_IGNORE_LAYOUT);
   lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_clip_corner(btn, true, 0);
-  for (auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_DELETE})
+  for (auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_SHORT_CLICKED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST,
+                    LV_EVENT_DELETE})
     lv_obj_add_event_cb(btn, holdEvent, code, h);
 }
 
@@ -972,8 +976,9 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
 }
 
 void buildActions(lv_obj_t* scr) {
-  lv_obj_t* a = actionCard(scr, 0, LV_SYMBOL_REFRESH, "Reconnect", "re-dial the line", 1);
-  onClick(a, [](lv_event_t*) {
+  // Reconnect drops everyone's internet for a few seconds: hold to confirm.
+  lv_obj_t* a = actionCard(scr, 0, LV_SYMBOL_REFRESH, "Reconnect", "hold to re-dial", 1);
+  makeHold(a, [] {
     if (S.cb.reconnect) S.cb.reconnect();
   });
   const bool pinSet = !S.st->rebootPin.empty();
@@ -1134,9 +1139,11 @@ void buildGuest(lv_obj_t* scr) {
     });
     return;
   }
-  const int cardH = 186, qr = 128;
+  // The code sits on its own white tile with a 16 px margin (about 4 modules,
+  // the quiet zone scanners expect), so it scans the same on the dark theme.
+  const int cardH = 186, qr = 120, tile = qr + 32;
   lv_obj_t* c = card(scr, kBodyX, kTop, kBodyW, cardH);
-  const int tw = kBodyW - 32 - qr - 12;
+  const int tw = kBodyW - 32 - tile - 8;
   labelAt(c, &lv_font_montserrat_10, P.mut, "NETWORK NAME", 16, 22);
   labelAt(c, &lv_font_montserrat_20, P.ink, st.guestSsid.c_str(), 16, 36, tw);
   labelAt(c, &lv_font_montserrat_10, P.mut, "PASSWORD", 16, 94);
@@ -1145,16 +1152,21 @@ void buildGuest(lv_obj_t* scr) {
   lv_label_set_long_mode(pw, LV_LABEL_LONG_WRAP);
 
   const std::string q = wifiQrText(st.guestSsid, st.guestPw);
-  lv_obj_t* code = lv_qrcode_create(c);
+  lv_obj_t* qt = plain(c);
+  lv_obj_set_size(qt, tile, tile);
+  lv_obj_set_pos(qt, kBodyW - 12 - tile, 10);
+  fill(qt, lv_color_white());
+  lv_obj_set_style_radius(qt, 10, 0);
+  lv_obj_t* code = lv_qrcode_create(qt);
   lv_qrcode_set_size(code, qr);
   lv_qrcode_set_dark_color(code, lv_color_black());
   lv_qrcode_set_light_color(code, lv_color_white());
   lv_qrcode_update(code, q.data(), q.size());
-  lv_obj_set_pos(code, kBodyW - 16 - qr, 14);
-  lv_obj_set_style_border_color(code, lv_color_white(), 0);
-  lv_obj_set_style_border_width(code, 4, 0);
+  lv_obj_center(code);
   lv_obj_t* scan = label(c, &lv_font_montserrat_10, P.mut, "Scan to join");
-  lv_obj_set_pos(scan, kBodyW - 16 - qr / 2 - 30, 14 + qr + 10);
+  lv_obj_set_width(scan, tile);
+  lv_obj_set_style_text_align(scan, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(scan, kBodyW - 12 - tile, 10 + tile + 6);
 
   const int barY = kTop + cardH + 10;
   char gn[32];
@@ -1162,14 +1174,24 @@ void buildGuest(lv_obj_t* scr) {
   else if (st.guestCount == 0) snprintf(gn, sizeof gn, "No guests connected");
   else snprintf(gn, sizeof gn, "%d guest%s connected", st.guestCount, st.guestCount == 1 ? "" : "s");
   labelAt(scr, &lv_font_montserrat_12, P.mut, gn, kBodyX + 2, barY + 12, kBodyW - 150 - 10 - 90 - 8);
-  lv_obj_t* off = pill(scr, 90, 38, P.s1, P.ink, "Turn off");
-  if (!P.dark) {
+  lv_obj_t* off = plain(scr);
+  lv_obj_set_size(off, 90, 38);
+  fill(off, P.s1);
+  lv_obj_set_style_radius(off, LV_RADIUS_CIRCLE, 0);
+  lv_obj_t* offl = label(off, &lv_font_montserrat_12, P.ink, "Turn off");
+  lv_obj_align(offl, LV_ALIGN_CENTER, 0, -6);
+  lv_obj_t* offs = label(off, &lv_font_montserrat_10, P.mut, "hold 1.5 s");
+  lv_obj_align(offs, LV_ALIGN_CENTER, 0, 9);
+  if (P.dark) {
+    lv_obj_set_style_border_color(off, P.line, 0);
+    lv_obj_set_style_border_width(off, 1, 0);
+  } else {
     lv_obj_set_style_shadow_width(off, 10, 0);
     lv_obj_set_style_shadow_opa(off, 22, 0);
     lv_obj_set_style_shadow_color(off, P.ink, 0);
   }
   lv_obj_set_pos(off, kBodyX + kBodyW - 150 - 10 - 90, barY);
-  onClick(off, [](lv_event_t*) {
+  makeHold(off, [] {  // turning it off disconnects every guest
     if (S.cb.guestToggle) S.cb.guestToggle();
   });
   lv_obj_t* np = plain(scr);
@@ -1326,9 +1348,9 @@ void buildSettings(lv_obj_t* scr) {
   y = kTop + 16;
   settingRow(scr, x1, y, colW, LV_SYMBOL_DOWN, "Auto-dim", &st.autoDim);
   settingRow(scr, x1, y + 37, colW, LV_SYMBOL_EYE_CLOSE, "Night window", &st.nightOn);
-  settingRow(scr, x1, y + 74, colW, LV_SYMBOL_SHUFFLE, "Wake on knock", &st.wakeKnock);
-  settingRow(scr, x1, y + 111, colW, LV_SYMBOL_BELL, "Wake on alert", &st.wakeAlert);
-  settingRow(scr, x1, y + 148, colW, LV_SYMBOL_VOLUME_MAX, "Chime", &st.chime);
+  settingRow(scr, x1, y + 74, colW, LV_SYMBOL_BELL, "Wake on alert", &st.wakeAlert);
+  // "Wake on knock" and the sound settings come back when the IMU and the
+  // speaker are driven (roadmap Phase 1/5); a switch that does nothing is a bug.
 
   linkCard(scr, 0, LV_SYMBOL_CHARGE, "Speed", Sub::Speed);
   linkCard(scr, 1, LV_SYMBOL_WIFI, "Router", Sub::AboutRouter);

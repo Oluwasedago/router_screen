@@ -42,7 +42,47 @@ Same order as "Next work" in `CLAUDE.md`.
 - [x] Weak screen Wi-Fi reported as such, not as a router fault
 - [x] Printable manual and button labels (`docs/print/`)
 
+## Upgrade plan (audit 2026-12-13, approved)
+Built for this FRITZ!Box only; support for other routers is left to forks.
+
+### Phase 0: reliability and safety (v0.4; host-tested and rendered, board check pending)
+- [x] Watchdog on the UI loop; restart reason logged and shown in About
+- [x] Outage log: flaps within 60 s merged, flash writes at most every 2 min
+- [x] Failing DNS changes the Home mood ("Websites won't open"); slow DNS (250 ms) = a bit slow
+- [x] Refused router login retried with backoff (4 s to 60 s); services rediscovered after a router restart
+- [x] Hold to confirm on Reconnect and guest Turn off; cooldowns on all router actions
+- [x] Switches that did nothing (Wake on knock, Chime) hidden until they work
+- [x] Guest QR on a white tile with a proper quiet zone
+- [x] Memory and stack figures in the serial log and About
+- [x] `main.cpp` split (status, settings); log and status rules in `lib/model` with host tests
+
+### Phase 1: monitoring
+- [ ] Packet loss, jitter, ping to the router itself
+- [ ] DNS model: router DNS vs external DNS vs IP reachability (TCP fallback when ping is blocked)
+- [ ] History: 30 min and 24 h in PSRAM, 7 days on flash (LittleFS)
+- [ ] WAN connection uptime, line reconnects as events
+- [ ] RTC (PCF85063): correct times when the internet is down
+- [ ] Sound alerts after the speaker is checked: outage confirmed for 30 s, softer tone on recovery; Settings: sound on/off and quiet hours (silent at night by default)
+- [ ] Hardware checks by the user: BOOT holds, PWR, PCB revision, speaker
+
+### Phase 2: redesign (mockups approved 2026-12-13; left rail stays)
+- [ ] Home: one status line, 30-min history behind the speed bars, peak tick, tappable pills and clock
+- [ ] Diagnose: a value under every step, a card for the worst step with last-good time, 24 h mini history, tap a step to test it
+- [ ] Network-plug icon for the line step
+- [ ] Health score: rules written (audit), build only after approval
+
+### Phase 3: outage statistics
+- [ ] Downtime today / week / month, availability %, most common causes, latency and loss events
+
+### Phase 4: devices
+- [ ] First/last seen, new-device alert with Approve, vendor from MAC (private addresses marked), categories, filters, connect history
+
+### Phase 5: hardware UX
+- [ ] Wake on knock (IMU), saver extras, power measurements
+
+### Phase 6: updates and hardening
+- [ ] Signed over-the-air updates with rollback; secrets out of the firmware image; action audit log
+
 ## Later
 - [ ] Enclosure or mount design
-- [ ] Wake on knock (IMU), chime (audio)
 - [ ] Wi-Fi setup on the screen instead of `secrets.h`
