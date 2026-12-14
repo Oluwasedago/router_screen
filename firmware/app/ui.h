@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "device_kind.h"
 #include "history.h"
 #include "model.h"
 
@@ -21,8 +22,16 @@ struct HomeData {
   double downBase = 100, upBase = 40;  // speed scale base (auto: max(line rate, peak))
   model::Mood mood = model::Mood::Happy;
   std::string title;        // replaces the mood's own title when set ("Weak Wi-Fi here")
+  bool screenLink = false;  // the fault is this screen's own Wi-Fi: amber, not red
   std::string moodSub;      // line under the mood title (Home)
   std::string saverStatus;  // status pill on the screensaver
+  std::string status;       // short line above the title ("Internet online", "DNS failing since 12:04")
+  std::string todo, todoHint;  // fault: what to do ("Restart the router") and how; empty = show speed
+  double lossPct = -1;      // 5-min internet packet loss, -1 unknown
+  bool dnsBad = false;      // DNS fails: the Loss tile becomes a red DNS tile
+  int wifiDbm = 0;          // this screen's signal, 0 unknown
+  int wifiLevel = -1;       // model::Level of wifiDbm (0 good, 1 fair, 2 weak), -1 unknown
+  std::string wifiWord;     // "strong", "fair", "weak"
   int devices = -1;         // -1 unknown
   int latencyMs = -1;       // -1 unknown
   int radiosOn = -1, radiosTotal = -1;
@@ -30,7 +39,7 @@ struct HomeData {
   int minuteOfDay = -1;  // for the night window; -1 unknown
 };
 
-enum class DevIcon : uint8_t { Monitor, Tablet, Wifi, Drive, Loop, Bell, Tint, Plug };
+using DevIcon = model::DeviceKind;  // guessed from the name (model::guessKind)
 struct Device {
   std::string name;
   std::string conn;

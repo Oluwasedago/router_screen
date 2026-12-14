@@ -77,7 +77,7 @@ ui::Device toDevice(const tr064::HostEntry& h) {
   const bool wifi = h.interfaceType.find("802.11") != std::string::npos;
   d.conn = wifi ? "Wi-Fi" : (h.interfaceType == "Ethernet" ? "LAN" : h.interfaceType);
   if (!h.ipAddress.empty()) d.conn += " - " + h.ipAddress;
-  d.icon = wifi ? ui::DevIcon::Tablet : ui::DevIcon::Monitor;
+  d.icon = model::guessKind(h.hostName, wifi);
   d.signal = wifi && h.active ? barsFor(h.macAddress) : 0;
   d.away = !h.active;
   d.ip = h.ipAddress;
@@ -181,6 +181,79 @@ void fillAbout() {
                                               heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
   g_st.aboutScreenRate = {none, none, none, g_n.wifiUp ? r(model::rateSignal(g_n.rssi)) : none, none, none,
                           none, none, r(model::rateTemp(tc)), none, r(mem), none};
+}
+
+// "since 12:04" when the clock is set, else "for 3:20".
+std::string sinceText(uint32_t sinceS) {
+  const time_t now = time(nullptr);
+  if (now < 1700000000) return "for " + mmss(sinceS);
+  const time_t t0 = now - static_cast<time_t>(sinceS);
+  struct tm lt;
+  localtime_r(&t0, &lt);
+  char b[16];
+  snprintf(b, sizeof b, "since %02d:%02d", lt.tm_hour, lt.tm_min);
+  return b;
+}
+
+// Home (redesign): the status line above the title, the "What to do" card in
+// a fault, and the tile values. Advice follows the DNS model: restarting the
+// router helps only when the router itself is the broken part.
+void fillHomeExtras(ui::HomeData& h, uint32_t since, model::DnsState dstate, bool up, bool dnsDown) {
+  using model::Mood;
+  const std::string when = sinceText(since);
+  h.todo.clear();
+  h.todoHint.clear();
+  h.lossPct = g_n.checksRun && g_n.internetOk ? g_n.lossPct : -1;
+  h.dnsBad = dnsDown;
+  h.wifiDbm = g_n.wifiUp ? g_n.rssi : 0;
+  if (h.wifiDbm) {
+    const model::Rating sig = model::rateSignal(h.wifiDbm);
+    h.wifiLevel = static_cast<int>(sig.level);
+    h.wifiWord = sig.word;
+  } else {
+    h.wifiLevel = -1;
+    h.wifiWord.clear();
+  }
+  const bool screenTrouble = model::screenLink(g_n.wifiUp, g_n.rssi, g_n.lastRssi) != model::ScreenLink::Ok;
+  h.screenLink = screenTrouble && (h.mood == Mood::Worried || h.mood == Mood::Down);
+  switch (h.mood) {
+    case Mood::Happy: h.status = "Internet online"; break;
+    case Mood::Meh: h.status = "Working, a bit slow"; break;
+    case Mood::Rebooting: h.status = "Router restarting"; break;
+    case Mood::Worried:
+    case Mood::Down:
+      if (screenTrouble) {
+        h.status = "This screen's Wi-Fi";
+        h.todo = g_n.wifiUp ? "Move the screen closer to the router" : "Wait, the screen reconnects by itself";
+        h.todoHint = "The rest of the network is probably fine";
+      } else if (h.mood == Mood::Down) {
+        h.status = "Router silent " + when;
+        h.todo = "Check that the router has power";
+        h.todoHint = g_n.authFailed ? "The router refused the screen's login (screen-user)" : "Lights on? If so, wait a minute";
+      } else if (up && dnsDown) {
+        h.status = "DNS failing " + when;
+        if (dstate == model::DnsState::RouterBroken) {
+          h.todo = "Restart the router";
+          h.todoHint = "Actions > Reboot router (PIN)";
+        } else {
+          h.todo = "Wait: the outside DNS fails too";
+          h.todoHint = "Not your router. Your provider or the DNS service";
+        }
+      } else if (up && g_n.checksRun && g_n.internetOk && g_n.lossPct >= model::kBadLossPct) {
+        h.status = "Packet loss " + when;
+        h.todo = "Restart the router if it lasts";
+        h.todoHint = "Actions > Reboot router (PIN)";
+      } else if (up) {
+        h.status = "Offline " + when;
+        h.todo = "Restart the router";
+        h.todoHint = "Line is up, the internet does not answer";
+      } else {
+        h.status = "Line down " + when;
+        h.todo = "Check the DSL cable, then wait";
+        h.todoHint = "If it lasts, restart the router (Actions)";
+      }
+      break;
+  }
 }
 
 // ---- Start-up screen steps (Screen is set by main) ----
@@ -488,8 +561,8 @@ void applySnapshot(uint32_t now) {
   switch (h.mood) {
     case Mood::Happy: {
       std::string t = g_n.haveLink && !g_n.link.accessType.empty() ? g_n.link.accessType : "Internet";
-      h.moodSub = t + " online" + (g_n.checksRun && g_n.internetOk ? " - ping " + std::to_string(g_n.pingMs) + " ms" : std::string()) +
-                  " - router up " + uptimeText(g_n.info.uptimeSeconds);
+      h.moodSub = t + (g_st.lineKnown ? " " + std::to_string(g_st.lineDn) + " / " + std::to_string(g_st.lineUp) : std::string(" online")) +
+                  " · router up " + uptimeText(g_n.info.uptimeSeconds);
       h.saverStatus = g_n.checksRun && g_n.internetOk ? "Online  \u00B7  " + std::to_string(g_n.pingMs) + " ms" : "Online";
       break;
     }
@@ -569,6 +642,7 @@ void applySnapshot(uint32_t now) {
     }
   }
   h.latencyMs = g_n.checksRun && g_n.internetOk ? g_n.pingMs : -1;
+  fillHomeExtras(h, since, dstate, up, dnsDown);
 
   // Diagnose
   model::DiagnoseInput di;

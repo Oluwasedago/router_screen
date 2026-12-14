@@ -1,7 +1,7 @@
 """Build the PC renderer of the screen UI and turn its frames into PNGs.
 
 Compiles LVGL (from the PlatformIO download), firmware/app/ui.cpp, demo.cpp,
-the Lato font and the model library with any clang (default: `python -m ziglang`,
+the UI fonts (firmware/app/fonts) and the model library with any clang (default: `python -m ziglang`,
 `pip install ziglang`), then runs render.cpp. No board needed.
 
   python tools/ui_render/build.py --out media happy:home:home happy:devices:devices
@@ -61,9 +61,23 @@ def main():
         with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
             list(ex.map(sh, jobs))
 
+    # The UI fonts (Inter, Lucide icons) are C files: compiled once, kept apart from LVGL's objects.
+    fdir = os.path.join(build, "fonts")
+    os.makedirs(fdir, exist_ok=True)
+    fobjs, fjobs = [], []
+    for src in glob.glob(os.path.join(FW, "app", "fonts", "*.c")):
+        obj = os.path.join(fdir, os.path.basename(src) + ".o")
+        fobjs.append(obj)
+        if not os.path.exists(obj) or os.path.getmtime(obj) < os.path.getmtime(src):
+            fjobs.append(cc + ["cc", "-c", "-O1", "-w"] + inc + [src, "-o", obj])
+    if fjobs:
+        print(f"compiling fonts: {len(fjobs)} files")
+        with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+            list(ex.map(sh, fjobs))
     srcs = [os.path.join(HERE, "render.cpp"), os.path.join(FW, "app", "ui.cpp"), os.path.join(FW, "app", "demo.cpp"),
-            os.path.join(FW, "app", "font_lato_regular_ttf.cpp"), os.path.join(FW, "lib", "model", "src", "model.cpp"),
-            os.path.join(FW, "lib", "model", "src", "history.cpp")]
+            os.path.join(FW, "lib", "model", "src", "model.cpp"),
+            os.path.join(FW, "lib", "model", "src", "history.cpp"),
+            os.path.join(FW, "lib", "model", "src", "device_kind.cpp")] + fobjs
     # One archive keeps the link command short (Windows limits its length).
     lib = os.path.join(build, "liblvgl.a")
     objs = glob.glob(os.path.join(build, "*.o"))

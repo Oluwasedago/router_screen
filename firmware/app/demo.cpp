@@ -84,23 +84,27 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   g_st.lineKnown = true;
   g_st.lineDn = 113;
   g_st.lineUp = 41;
-  struct D { const char* n; const char* c; ui::DevIcon i; uint8_t s; bool away; };
+  struct D { const char* n; const char* c; uint8_t s; bool away; };
   static const D devs[] = {
-      {"Living room TV", "Wi-Fi - 192.168.178.40", ui::DevIcon::Monitor, 3, false},
-      {"Work laptop", "Wi-Fi - 192.168.178.41", ui::DevIcon::Monitor, 3, false},
-      {"Ada's phone", "Wi-Fi - 192.168.178.42", ui::DevIcon::Tablet, 2, false},
-      {"Kitchen tablet", "Wi-Fi - 192.168.178.43", ui::DevIcon::Tablet, 2, false},
-      {"Desktop PC", "LAN - 192.168.178.20", ui::DevIcon::Monitor, 0, false},
-      {"Repeater", "LAN - 192.168.178.32", ui::DevIcon::Wifi, 0, false},
-      {"Printer", "Wi-Fi - 192.168.178.44", ui::DevIcon::Drive, 1, false},
-      {"Router screen", "Wi-Fi - 192.168.178.22", ui::DevIcon::Monitor, 3, false},
-      {"Doorbell", "Wi-Fi - 192.168.178.45", ui::DevIcon::Bell, 2, false},
-      {"Smart plug", "Wi-Fi - 192.168.178.46", ui::DevIcon::Plug, 1, false},
-      {"Game console", "LAN - 192.168.178.21", ui::DevIcon::Loop, 0, true},
-      {"Old phone", "Wi-Fi", ui::DevIcon::Tablet, 0, true}};
+      {"Living room TV", "Wi-Fi - 192.168.178.40", 3, false},
+      {"Work-laptop-5C-2A-91-0F", "Wi-Fi - 192.168.178.41", 3, false},
+      {"Ada's phone", "Wi-Fi - 192.168.178.42", 2, false},
+      {"Kitchen tablet", "Wi-Fi - 192.168.178.43", 2, false},
+      {"Desktop PC", "LAN - 192.168.178.20", 0, false},
+      {"Repeater", "LAN - 192.168.178.32", 0, false},
+      {"Printer", "Wi-Fi - 192.168.178.44", 1, false},
+      {"Router screen", "Wi-Fi - 192.168.178.22", 3, false},
+      {"Doorbell", "Wi-Fi - 192.168.178.45", 2, false},
+      {"Smart plug", "Wi-Fi - 192.168.178.46", 1, false},
+      {"Sonos-Kitchen", "Wi-Fi - 192.168.178.47", 2, false},
+      {"Galaxy-S23", "Wi-Fi - 192.168.178.48", 3, false},
+      {"Hue-Bridge", "LAN - 192.168.178.23", 0, false},
+      {"NAS", "LAN - 192.168.178.24", 0, false},
+      {"Game console", "LAN - 192.168.178.21", 0, true},
+      {"Old phone", "Wi-Fi", 0, true}};
   g_st.devices.clear();
   for (const auto& d : devs) {
-    ui::Device x{d.n, d.c, d.i, d.s, d.away};
+    ui::Device x{d.n, d.c, model::guessKind(d.n, d.c[0] == 'W'), d.s, d.away};
     const char* ip = strstr(d.c, "192.");
     x.ip = ip ? ip : "";
     x.blocked = !strcmp(d.n, "Game console");
@@ -111,6 +115,7 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   h.radiosOn = 4;
   h.radiosTotal = 4;
   h.title.clear();
+  h.screenLink = false;
   // Live-looking usage: a slow swell between light and busy.
   const double t = now / 1000.0;
   const bool idle = g_demo == 3 || g_demo == 5 || g_demo == 6 || g_demo == 7;
@@ -122,11 +127,20 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
   g_st.verdict = "Everything is working: screen, router, line, internet and DNS.";
   g_st.checkedAt = "checked just now";
   h.latencyMs = 9;
+  h.status = "Internet online";
+  h.todo.clear();
+  h.todoHint.clear();
+  h.lossPct = 0.0;
+  h.dnsBad = false;
+  h.wifiDbm = -58;
+  h.wifiLevel = 0;
+  h.wifiWord = "strong";
   switch (g_demo) {
     case 2:
       h.mood = Mood::Meh;
       h.latencyMs = 180;
       h.moodSub = "Internet is slow - ping 180 ms";
+      h.status = "Working, a bit slow";
       h.saverStatus = "Slow - 180 ms";
       g_st.check[3] = Check::Warn;
       g_st.checkText[3] = "180 ms";
@@ -135,7 +149,11 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 3:
       h.mood = Mood::Worried;
       h.latencyMs = -1;
-      h.moodSub = "Router is fine, the line is not (Disconnected) - 3:12";
+      h.moodSub = "Router is fine, the line is not (Disconnected)";
+      h.status = "Line down since 14:29";
+      h.todo = "Check the DSL cable, then wait";
+      h.todoHint = "If it lasts, restart the router (Actions)";
+      h.lossPct = -1;
       h.saverStatus = "No internet - 3:12";
       g_st.check[2] = Check::Bad;
       g_st.checkText[2] = "Disconnected";
@@ -146,9 +164,17 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       break;
     case 4:
       h.mood = Mood::Worried;
+      h.screenLink = true;
       h.title = "Weak Wi-Fi here";
       h.latencyMs = -1;
       h.moodSub = "Weak signal at this screen (-83 dBm). The router is probably fine.";
+      h.status = "This screen's Wi-Fi";
+      h.todo = "Move the screen closer to the router";
+      h.todoHint = "The rest of the network is probably fine";
+      h.wifiDbm = -83;
+      h.wifiLevel = 2;
+      h.wifiWord = "weak";
+      h.lossPct = -1;
       h.saverStatus = "Weak Wi-Fi here";
       break;
     case 5:
@@ -156,6 +182,10 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       h.latencyMs = -1;
       h.devices = h.radiosOn = -1;
       h.moodSub = "Last answer 0:42 ago";
+      h.status = "Router silent since 14:31";
+      h.todo = "Check that the router has power";
+      h.todoHint = "Lights on? If so, wait a minute";
+      h.lossPct = -1;
       h.saverStatus = "Router silent";
       g_st.check[1] = Check::Bad;
       g_st.checkText[1] = "no answer";
@@ -166,6 +196,8 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       h.mood = Mood::Rebooting;
       h.latencyMs = -1;
       h.moodSub = "Back in about 0:48";
+      h.status = "Router restarting";
+      h.lossPct = -1;
       h.saverStatus = "Rebooting...";
       g_st.check[1] = Check::Warn;
       g_st.checkText[1] = "restarting";
@@ -175,7 +207,11 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 7:
       h.mood = Mood::Worried;
       h.title = "Websites won't open";
-      h.moodSub = "Router's DNS fails (outside works). Restart router - 12:04";
+      h.moodSub = "Router DNS fails, outside DNS works";
+      h.status = "DNS failing since 12:04";
+      h.todo = "Restart the router";
+      h.todoHint = "Actions > Reboot router (PIN)";
+      h.dnsBad = true;
       h.saverStatus = "DNS failing - 12:04";
       g_st.check[4] = Check::Bad;
       g_st.checkText[4] = "router fails";
@@ -184,6 +220,8 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
     case 8:
       h.mood = Mood::Meh;
       h.moodSub = "Some packets get lost (4.4 % in 5 min): calls may stutter";
+      h.status = "Working, a bit slow";
+      h.lossPct = 4.4;
       h.saverStatus = "Packet loss 4.4 %";
       g_st.check[3] = Check::Warn;
       g_st.checkText[3] = "4.4 % loss";
@@ -191,7 +229,7 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       break;
     default:
       h.mood = Mood::Happy;
-      h.moodSub = "DSL online - ping 9 ms - router up 2d 04h 17m";
+      h.moodSub = "DSL 113 / 41 \u00B7 router up 2d 04h";
       h.saverStatus = "Online  ·  9 ms";
       break;
   }
