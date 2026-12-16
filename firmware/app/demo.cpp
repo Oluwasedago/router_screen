@@ -243,9 +243,10 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
                       {"Address", "192.168.178.22"}, {"Wi-Fi signal", "-31 dBm via repeater"}, {"Time source", "NTP - synced"},
                       {"Running for", "3d 02h 41m"}, {"Backlight", std::to_string(g_st.brightness) + " %"},
                       {"Screensaver", "after 30 s, clock stays on"}, {"Chip temp", "41 C"},
-                      {"Last start", "power on or RST"}, {"Memory", "142 KB free (low 118)"}, {"Router login", "ok"}};
+                      {"Last start", "power on or RST"}, {"Memory", "142 KB free (low 118)"}, {"Router login", "ok"},
+                      {"Touch", "ok, 214 taps, no errors"}, {"Router load", "1.52 calls/s, 2.3 kB/s"}};
   const std::pair<int8_t, std::string> none{-1, ""};
-  g_st.aboutScreenRate = {none, none, none, {0, "strong"}, none, none, none, none, {0, "normal"}, none, {0, "good"}, none};
+  g_st.aboutScreenRate = {none, none, none, {0, "strong"}, none, none, none, none, {0, "normal"}, none, {0, "good"}, none, none, none};
   // Start-up checklist (page "start"): mid-way, two steps still working
   const char* startText[4] = {"display and touch ok", "-31 dBm, strong", "FRITZ!Box 5690 Pro", "checking..."};
   const int8_t startLevel[4] = {0, 0, 0, -1};

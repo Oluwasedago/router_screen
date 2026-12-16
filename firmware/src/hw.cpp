@@ -116,10 +116,49 @@ uint8_t touchMappingForRotation(uint8_t rotation) {
   }
 }
 
+namespace {
+uint8_t g_raw[5] = {};
+}
+
+void touchLastRaw(uint8_t out[5]) { memcpy(out, g_raw, sizeof g_raw); }
+
+bool touchIds(uint8_t ids[3]) {
+  return regRead(TOUCH_ADDR, 0xA3, &ids[0], 1) && regRead(TOUCH_ADDR, 0xA6, &ids[1], 1) &&
+         regRead(TOUCH_ADDR, 0xA8, &ids[2], 1);
+}
+
+bool i2cRecover(int sda, int scl, uint32_t hz) {
+  Wire.end();
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, OUTPUT_OPEN_DRAIN);
+  digitalWrite(scl, HIGH);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(sda) == LOW; ++i) {  // a slave holding SDA lets go after its byte
+    digitalWrite(scl, LOW);
+    delayMicroseconds(10);
+    digitalWrite(scl, HIGH);
+    delayMicroseconds(10);
+  }
+  // STOP: SDA low to high while SCL is high.
+  pinMode(sda, OUTPUT_OPEN_DRAIN);
+  digitalWrite(sda, LOW);
+  delayMicroseconds(10);
+  digitalWrite(scl, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(sda, HIGH);
+  delayMicroseconds(10);
+  pinMode(sda, INPUT_PULLUP);
+  const bool free = digitalRead(sda) == HIGH;
+  Wire.begin(sda, scl, hz);
+  Wire.setTimeOut(25);  // one stuck transfer must not hold the loop for long
+  return free;
+}
+
 bool touchRead(TouchPoint& p) {
   uint8_t b[5];
   p.pressed = false;
   if (!regRead(TOUCH_ADDR, 0x02, b, sizeof b)) return false;
+  memcpy(g_raw, b, sizeof b);
   const uint8_t n = b[0] & 0x0F;
   if (n == 0 || n > 2) return true;  // no touch (values above 2 are noise)
   p.pressed = true;

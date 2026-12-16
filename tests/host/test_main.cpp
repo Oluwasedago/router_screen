@@ -19,6 +19,8 @@
 #include "rtc_codec.h"
 #include "chime.h"
 #include "device_kind.h"
+#include "touch_watch.h"
+#include "tr064_counting.h"
 #include "outage_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
@@ -950,6 +952,105 @@ void testDeviceKind() {
   CHECK(guessKind("192.168.178.50", false) == DeviceKind::Computer);
 }
 
+void testTouchWatch() {
+  using model::TouchWatch;
+  using A = TouchWatch::Action;
+  {  // errors: bus reset at 10 in a row, chip reset at 40, then back off
+    TouchWatch w;
+    uint32_t t = 1000;
+    A got = A::None;
+    for (int i = 0; i < 9; ++i) CHECK(w.onRead(false, false, t += 30) == A::None);
+    got = w.onRead(false, false, t += 30);
+    CHECK(got == A::BusReset);
+    w.resetDone(got, t);
+    CHECK(w.counters().busResets == 1);
+    for (int i = 0; i < 29; ++i) CHECK(w.onRead(false, false, t += 30) == A::None);
+    got = w.onRead(false, false, t += 30);
+    CHECK(got == A::ChipReset);
+    w.resetDone(got, t);
+    CHECK(w.counters().chipResets == 1);
+    // still failing: bus reset again at 10, but no chip reset within 60 s (gap doubled)
+    bool chip = false;
+    for (int i = 0; i < 1500; ++i) {  // 45 s
+      const A a = w.onRead(false, false, t += 30);
+      if (a == A::ChipReset) chip = true;
+      w.resetDone(a, t);
+    }
+    CHECK(!chip);
+    CHECK(w.counters().errors == 1540);
+    // it comes back: one clean read counts a recovery once
+    CHECK(w.onRead(true, false, t += 30) == A::None);
+    CHECK(w.takeRecovered());
+    CHECK(!w.takeRecovered());
+    CHECK(w.counters().recovered == 1);
+    CHECK(w.counters().consecutive == 0);
+  }
+  {  // a normal tap is counted, a 20 s press is a stuck press
+    TouchWatch w;
+    uint32_t t = 5000;
+    for (int i = 0; i < 10; ++i) CHECK(w.onRead(true, true, t += 30) == A::None);
+    CHECK(w.onRead(true, false, t += 30) == A::None);
+    CHECK(w.counters().presses == 1);
+    CHECK(w.counters().errors == 0);
+    A a = A::None;
+    while (a == A::None && t < 60000) a = w.onRead(true, true, t += 30);
+    CHECK(a == A::ChipReset);
+    CHECK(w.counters().stuckPresses == 1);
+    CHECK(w.counters().longestPressMs >= TouchWatch::kStuckPressMs);
+    w.resetDone(a, t);
+    // press continues after the reset: the next reset waits for the doubled gap (60 s)
+    const uint32_t first = t;
+    a = A::None;
+    while (a == A::None && t < first + 200000) a = w.onRead(true, true, t += 30);
+    CHECK(a == A::ChipReset);
+    CHECK(t - first >= 60000);
+  }
+  {  // ID registers changed: chip reset; a matching check does nothing
+    TouchWatch w;
+    CHECK(w.onIdCheck(true, true, 60000) == A::None);
+    CHECK(w.onIdCheck(true, false, 120000) == A::ChipReset);
+    CHECK(w.counters().idChanges == 1);
+  }
+}
+
+namespace {
+struct FakeTransport : tr064::Transport {
+  int status = 200;
+  bool fail = false;
+  tr064::TransportError send(const tr064::HttpRequest&, tr064::HttpResponse& r) override {
+    if (fail) return tr064::TransportError::Timeout;
+    r.status = status;
+    r.headers = {{"Content-Type", "text/xml"}};
+    r.body = std::string(100, 'x');
+    return tr064::TransportError::None;
+  }
+};
+uint32_t g_fakeMs = 0;
+uint32_t fakeNow() { return g_fakeMs += 7; }
+}  // namespace
+
+void testCountingTransport() {
+  FakeTransport f;
+  tr064::CountingTransport c(f, "192.168.178.1:49000", fakeNow);
+  tr064::HttpRequest q;
+  q.method = "POST";
+  q.path = "/upnp/control/deviceinfo";
+  q.body = "<a/>";
+  tr064::HttpResponse r;
+  CHECK(c.send(q, r) == tr064::TransportError::None);
+  f.status = 401;
+  CHECK(c.send(q, r) == tr064::TransportError::None);
+  f.fail = true;
+  CHECK(c.send(q, r) == tr064::TransportError::Timeout);
+  const tr064::LoadCounters l = c.read();
+  CHECK(l.requests == 3);
+  CHECK(l.failures == 1);
+  CHECK(l.unauthorized == 1);
+  CHECK(l.bytesOut == 3 * tr064::httpSerialize(q, "192.168.178.1:49000").size());
+  CHECK(l.bytesIn > 200 && l.bytesIn < 300);  // two replies of 100 B body plus headers
+  CHECK(l.totalMs == 21 && l.maxMs == 7);
+}
+
 int main(int argc, char** argv) {
   testMd5();
   testDigest();
@@ -970,6 +1071,8 @@ int main(int argc, char** argv) {
   testRtcCodec();
   testChime();
   testDeviceKind();
+  testTouchWatch();
+  testCountingTransport();
   std::printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
 
   if (argc >= 3) {

@@ -24,6 +24,7 @@ LV_FONT_DECLARE(inter_34b)
 LV_FONT_DECLARE(inter_168sb)
 LV_FONT_DECLARE(lucide_16)
 LV_FONT_DECLARE(lucide_22)
+LV_IMAGE_DECLARE(logo_s);  // the owner's S logo, A8 mask (assets/brand, not MIT)
 
 
 namespace ui {
@@ -1935,9 +1936,20 @@ void updateStartup() {
 
 void buildStartup(lv_obj_t* scr) {
   lv_obj_t* t = label(scr, &inter_26b, P.ink, "Router Screen");
-  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
-  lv_obj_t* v = label(scr, &inter_14, P.mut, "Starting up  -  " FW_VERSION);
-  lv_obj_align(v, LV_ALIGN_TOP_MID, 0, 66);
+  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 18);
+  // Credit line with the owner's small S logo in front of the name (owner, 2026-12-16).
+  lv_obj_t* cr = plain(scr);
+  lv_obj_set_size(cr, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(cr, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(cr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(cr, 5, 0);
+  lv_obj_align(cr, LV_ALIGN_TOP_MID, 0, 58);
+  label(cr, &inter_14, P.mut, "Developed by");
+  lv_obj_t* logo = lv_image_create(cr);
+  lv_image_set_src(logo, &logo_s);
+  lv_obj_set_style_image_recolor(logo, lv_color_hex(0x4169E1), 0);  // brand royal blue, both themes
+  lv_obj_set_style_image_recolor_opa(logo, LV_OPA_COVER, 0);
+  label(cr, &inter_14, P.mut, "Oluwasedago");
   constexpr int cw = 320, rowH = 44, ch = 4 * rowH + 12;
   lv_obj_t* c = card(scr, (kW - cw) / 2, 98, cw, ch, 14);
   for (int i = 0; i < 4; ++i) {
@@ -1954,7 +1966,7 @@ void buildStartup(lv_obj_t* scr) {
       fill(ln, P.line);
     }
   }
-  lv_obj_t* h = label(scr, &inter_12, P.mut, "Tap to skip");
+  lv_obj_t* h = label(scr, &inter_12, P.mut, "Starting up  \xC2\xB7  " FW_VERSION "  \xC2\xB7  tap to skip");
   lv_obj_align(h, LV_ALIGN_BOTTOM_MID, 0, -12);
   updateStartup();
 }

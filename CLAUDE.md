@@ -1,11 +1,13 @@
 # router_screen: project guide for Claude Code
 
+**At the start of every session, read `docs/NEXT-SESSION.md` first.** It lists the open tasks and findings the owner wants handled next (touch hangs, start-up page branding, ping load, VPN status). Tick items off there and move lasting facts into this file.
+
 A small ESP32-S3 touch screen that shows the real status of a home router. Read this first, then `docs/`.
 
 ## State
 - Done: UI design prototype in the browser (`simulator/index.html`, example data only). The firmware has moved on from it; the real UI is rendered on the PC by `tools/ui_render` (demo data from `firmware/app/demo.cpp`), which also makes the README screenshots.
 - Done: mock router (`tools/mock_router`), read-only probe (`tools/router_probe.py`), TR-064 client (`firmware/lib/tr064`) and model layer (`firmware/lib/model`) in portable C++17 with host tests in `tests/host` (zig c++ locally, g++ in CI), including against the mock.
-- Router: FRITZ!Box 5690 Pro (FRITZ!OS 8.03), live internet router since 2026-12-12 (DSL, usable 113/41 Mbit/s). TL-WA850RE repeater (2.4 GHz) copies the main SSID. Details in `docs/router-tr064.md`.
+- Router: FRITZ!Box 5690 Pro (FRITZ!OS 8.51 since an automatic update on 2026-12-15 02:05; auto-update mode "all", readable and settable over TR-064 `UserInterface:1 X_AVM-DE_GetInfo/SetConfig`, no install-time setting there), live internet router since 2026-12-12 (DSL, usable 113/41 Mbit/s). TL-WA850RE repeater (2.4 GHz) copies the main SSID. Details in `docs/router-tr064.md`.
 - Board: Waveshare ESP32-S3-Touch-LCD-3.5-C (cased, 480×320 landscape, rotation 1, touch map 5, SPI mode 0) on COM4. The screen app (`firmware/app`, env `home`) runs on it with live data (2026-12-12, PC Claude). The bring-up program (`firmware/src`) stays for hardware checks.
 - CI (`.github/workflows/tests.yml`): mock tests, host tests against the mock, ESP32-S3 builds.
 - Build on Windows from PowerShell, not Git Bash: pioarduino's tool installer refuses MSys/Mingw shells. `pio run -e home -t upload --upload-port COM4`.
@@ -50,6 +52,14 @@ Rules:
    - BOOT button: short = clock/wake, 3 s = restart, 10 s = factory reset (settings, log and history). Coded, not yet pressed by the user.
    - `tools/make_stickers.py` prints main Wi-Fi stickers (PDF, outside the repo). `docs/print/` has the manual and the button labels.
 5. Upgrade plan from the 2026-12-13 audit, approved by the user, in `docs/roadmap.md`: Phase 0 reliability and safety runs on the board (v0.4, 2026-12-13: loop watchdog, restart reasons, flap-merged and throttled log writes, DNS in the mood, login backoff, hold-to-confirm and cooldowns, QR quiet zone, LVGL in PSRAM, access-point hop, start-up checklist, health ratings in About screen). The access-point hop is coded but not yet seen live. Phase 1 monitoring (branch `phase1-monitoring`): loss, jitter, router ping, DNS model, reconnect events, history (30 min / 24 h / 7 days), RTC, sound alerts (speaker heard by the user; levels Off/Low/Medium/High, quiet 22-07), firmware update over Wi-Fi (`tools/ota_upload.ps1 <ip>`, `OTA_PASSWORD` in secrets.h, rollback until the new firmware reaches the router). Next: the Phase 2 redesign from `docs/design/ui-refresh/` (branch `design/ui-refresh-v1`, approved 2026-12-13 with fixes: device rows just say away, a blocked-device style, saver always dark, What-to-do text from the DNS state, Wi-Fi tile as rating plus dBm, amber #E9C46A for meh). Phase 2 redesign merged 2026-12-14 (branch `phase2-redesign`): Inter and Lucide, rail with icon plus name, light by day and dark at night ("Always dark" off by default), animated Diagnose chain, 12-row Devices list with icons guessed from host names (`model::guessKind`, host-tested), saver clock Inter SemiBold 168 with a 92 px face. Keep the left rail. Only this FRITZ!Box: no multi-router work.
+
+## Findings 2026-12-16 (PC Claude, observed unless marked)
+- Internet drops are DSL sync losses ("DSL not responding"), 83-94 s each, then about 5 min of loss on the screen: 14.12 03:14, 15:58, 18:20; 15.12 03:00; 16.12 03:08, 17:45; plus the update reboot 15.12 02:04. Line itself is good (sync 114/37, SNR margin 16/10 dB, low CRC). Cause not known (cabling, impulse noise or provider: assumed).
+- The screen's own load, measured by v0.5 counters (`netload`): TR-064 2-2.5 requests/s, about 32-40 kbit/s; pings and DNS about 0.7 kbit/s; about 0.1 % of the upload. LAN traffic cannot cause DSL sync loss. Router CPU not measured (no TR-064 read).
+- The TL-WA850RE repeater: joined to it at -53 dBm the screen lost 80 % of router pings and 14 of 16 DNS lookups; on the FRITZ!Box AP at -80 dBm everything worked. The router sees the repeater's uplink as fine (signal 57, 144 Mbit/s). Whether other clients suffer: assumed.
+- Free heap normally 64-90 KB; once fell to 3 KB during that repeater trouble, and one loop-watchdog restart 24 s after the first v0.5 boot (not repeated). Causes unknown.
+- `screen-user` rights: BoxAdmin, Phone, Dial, HomeAuto, App all read/write; only BoxAdmin is needed (App to verify). Remote access, MyFRITZ, DDNS off; WireGuard not visible over TR-064.
+- Touch diagnostics (v0.5): 0 I2C errors in the first reads; self-recovery coded and host-tested, not yet triggered on the board.
 
 ## Open questions
 - On the board: PCB revision (V1/V2, label inside the case), final rotation (1 or 3, by mounting), lowest usable backlight level, IMU interrupt wiring (V2 schematic: IMU INT1 and SD card-detect share expander pin 3 through R60, a 0R/NC option; check which is fitted).

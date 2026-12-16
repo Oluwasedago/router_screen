@@ -65,7 +65,7 @@ def main():
     fdir = os.path.join(build, "fonts")
     os.makedirs(fdir, exist_ok=True)
     fobjs, fjobs = [], []
-    for src in glob.glob(os.path.join(FW, "app", "fonts", "*.c")):
+    for src in glob.glob(os.path.join(FW, "app", "fonts", "*.c")) + glob.glob(os.path.join(FW, "app", "brand", "*.c")):
         obj = os.path.join(fdir, os.path.basename(src) + ".o")
         fobjs.append(obj)
         if not os.path.exists(obj) or os.path.getmtime(obj) < os.path.getmtime(src):

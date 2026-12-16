@@ -2,6 +2,8 @@
 // 7 day rings saved to LittleFS once an hour (and before a restart from the
 // screen). One small file write per hour; never per sample.
 #pragma once
+#include <string>
+
 #include "history.h"
 #include "ui.h"
 
@@ -15,5 +17,9 @@ void erase();  // factory reset: delete the file
 const char* note();  // what happened at start ("loaded 3412 bytes", "no file yet")
 // Slots and summaries of all three ranges into the UI state.
 void fill(ui::State& st, uint32_t epochNow);
+// One range as CSV for the diagnostics page: 1 = 24 h of 5 min, 2 = 7 days
+// of hours. Columns: local time, state, ping ms, loss %, seconds out, peak
+// down / up Mbit/s. Empty slots are skipped.
+std::string csv(int range, uint32_t epochNow);
 
 }  // namespace histstore

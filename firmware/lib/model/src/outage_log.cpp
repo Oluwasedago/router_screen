@@ -121,6 +121,7 @@ const char* eventName(EventType t, uint8_t detail) {
     case EventType::RouterRestart: return "Router restarted";
     case EventType::WanReconnect: return "Internet reconnected";
     case EventType::HeavyLoss: return "Heavy packet loss";
+    case EventType::TouchRecovered: return detail == 2 ? "Touch was stuck: chip restarted" : "Touch was stuck: bus restarted";
     case EventType::RebootFromScreen: return "Reboot sent from screen";
     case EventType::ScreenWeak: return "Screen Wi-Fi too weak";
     case EventType::ScreenRestart:

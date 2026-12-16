@@ -17,5 +17,7 @@ void setRestart(const std::string& text);
 void update(uint32_t nowMs, bool live, double& tgtDn, double& tgtUp);
 void refreshAbout();   // after a settings change
 void forceRebuild();   // next update rebuilds the page (demo mode switched)
+std::string loadText();  // what the screen sends to the router and the internet (serial `netload`, /diag)
+std::string logText();   // the outage log as CSV, newest first (serial `logdump`, /log)
 
 }  // namespace status
