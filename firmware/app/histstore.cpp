@@ -123,4 +123,30 @@ void fill(ui::State& st, uint32_t epochNow) {
   }
 }
 
+std::string csv(int range, uint32_t epochNow) {
+  if (!g_h || range < 1 || range > 2 || !g_slots[range]) return "no history\n";
+  const int n = range == 1 ? model::History::kMidN : model::History::kHourN;
+  g_h->series(range == 1 ? model::History::Range::Day : model::History::Range::Week, epochNow, g_slots[range], n);
+  static const char* const kState[] = {"ok", "slow", "no-internet", "no-router"};
+  std::string out = "time,state,ping_ms,loss_pct,out_s,down_mbps,up_mbps\n";
+  out.reserve(n * 48);
+  for (int i = 0; i < n; ++i) {
+    const model::HistPoint& p = g_slots[range][i];
+    if (p.empty()) continue;
+    char t[24] = "?";
+    if (p.t) {
+      const time_t tt = p.t;
+      struct tm lt;
+      localtime_r(&tt, &lt);
+      strftime(t, sizeof t, "%Y-%m-%d %H:%M", &lt);
+    }
+    char b[112];
+    snprintf(b, sizeof b, "%s,%s,%d,%s,%u,%.1f,%.1f\n", t, p.state < 4 ? kState[p.state] : "?", p.pingMs,
+             p.loss == 255 ? "" : std::to_string(p.loss).c_str(), static_cast<unsigned>(p.outS), p.down10 / 10.0,
+             p.up10 / 10.0);
+    out += b;
+  }
+  return out;
+}
+
 }  // namespace histstore

@@ -11,9 +11,11 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include "model.h"
 #include "config.h"
+#include "tr064_counting.h"
 #include "tr064_transport_arduino.h"
 
 namespace net {
@@ -34,8 +36,17 @@ SemaphoreHandle_t g_mu;
 QueueHandle_t g_q;
 Snapshot g_snap;  // guarded by g_mu
 
-tr064::ArduinoTransport g_transport(ROUTER_HOST, 49000, 3000);
+tr064::ArduinoTransport g_wire(ROUTER_HOST, 49000, 3000);
+uint32_t msNow() { return millis(); }
+// Every TR-064 request goes through this, so the router load is counted.
+tr064::CountingTransport g_transport(g_wire, std::string(ROUTER_HOST) + ":49000", msNow);
 tr064::Client* g_client = nullptr;
+
+// Check traffic counters (checks task writes, UI reads). Echo payload is the
+// ESP-IDF default (64 bytes) plus 28 bytes of IP and ICMP headers each way.
+std::atomic<uint32_t> g_echoRouter{0}, g_echoRouterLost{0}, g_echoInet{0}, g_echoInetLost{0};
+std::atomic<uint32_t> g_dnsQ{0}, g_dnsFail{0}, g_tcpProbes{0}, g_checkRounds{0};
+const uint32_t g_startMs = millis();
 model::RateMeter g_rxMeter, g_txMeter;
 bool g_onlineRateOk = true;  // cleared if the router lacks X_AVM-DE_GetOnlineMonitor
 
@@ -135,7 +146,7 @@ struct PingRun {
 
 // 3 echoes; each reply time (or -1) goes to out[] in order. Returns the median
 // of the answered ones, -1 if none answered.
-int pingRound(const char* target, int out[3]) {
+int pingRound(const char* target, int out[3], bool router) {
   PingRun run{xSemaphoreCreateBinary(), {}, 0};
   esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
   ipaddr_aton(target, &cfg.target_addr);
@@ -172,6 +183,10 @@ int pingRound(const char* target, int out[3]) {
     }
   }
   for (int i = 0; i < 3; ++i) out[i] = i < run.n ? run.times[i] : -1;
+  int lost = 0;
+  for (int i = 0; i < 3; ++i) lost += out[i] < 0;
+  (router ? g_echoRouter : g_echoInet).fetch_add(3);
+  (router ? g_echoRouterLost : g_echoInetLost).fetch_add(lost);
   vSemaphoreDelete(run.done);
   return result;
 }
@@ -179,6 +194,7 @@ int pingRound(const char* target, int out[3]) {
 // Some networks drop ping while browsing works: a TCP connect to 443 proves
 // the internet is reachable. Returns the connect time, -1 if it failed.
 int tcpReachMs(IPAddress ip) {
+  g_tcpProbes.fetch_add(1);
   WiFiClient c;
   const uint32_t t0 = millis();
   const int ok = c.connect(ip, 443, 1500);
@@ -228,6 +244,8 @@ int dnsQueryMs(IPAddress server, const char* name) {
     }
   }
   udp.stop();
+  g_dnsQ.fetch_add(1);
+  if (ms < 0) g_dnsFail.fetch_add(1);
   return ms;
 }
 
@@ -245,15 +263,15 @@ void checksTask(void*) {
     if (WiFi.isConnected()) {
       int r[3], a[3], b[3];
       const String gw = WiFi.gatewayIP().toString();
-      const int routerMs = pingRound(gw.c_str(), r);
+      const int routerMs = pingRound(gw.c_str(), r, true);
       routerPings = routerPings || routerMs >= 0;
       const bool hopClean = r[0] >= 0 && r[1] >= 0 && r[2] >= 0;
       if (routerPings)
         for (int x : r) hop.add(x);
-      int ping = pingRound("1.1.1.1", a);
+      int ping = pingRound("1.1.1.1", a, false);
       const int* got = a;
       if (ping < 0) {
-        ping = pingRound("8.8.8.8", b);
+        ping = pingRound("8.8.8.8", b, false);
         got = b;
       }
       int lost = 0, sent = 0;
@@ -279,6 +297,7 @@ void checksTask(void*) {
       int extMs = dnsQueryMs(IPAddress(1, 1, 1, 1), name);
       if (extMs < 0) extMs = dnsQueryMs(IPAddress(9, 9, 9, 9), name);
       ++rounds;
+      g_checkRounds.fetch_add(1);
       edit([&](Snapshot& s) {
         s.checksRun = true;
         s.internetOk = ping >= 0 || viaTcp;
@@ -673,6 +692,28 @@ void begin() {
 void stackFree(int& poll, int& checks) {
   poll = g_pollTask ? static_cast<int>(uxTaskGetStackHighWaterMark(g_pollTask)) : -1;
   checks = g_checksTask ? static_cast<int>(uxTaskGetStackHighWaterMark(g_checksTask)) : -1;
+}
+
+Load load() {
+  Load l;
+  const tr064::LoadCounters c = g_transport.read();
+  l.tr064Requests = c.requests;
+  l.tr064Failures = c.failures;
+  l.tr064Unauthorized = c.unauthorized;
+  l.tr064BytesOut = c.bytesOut;
+  l.tr064BytesIn = c.bytesIn;
+  l.tr064MsTotal = c.totalMs;
+  l.tr064MsMax = c.maxMs;
+  l.echoRouter = g_echoRouter;
+  l.echoRouterLost = g_echoRouterLost;
+  l.echoInet = g_echoInet;
+  l.echoInetLost = g_echoInetLost;
+  l.dnsQueries = g_dnsQ;
+  l.dnsFailures = g_dnsFail;
+  l.tcpProbes = g_tcpProbes;
+  l.checkRounds = g_checkRounds;
+  l.sinceMs = millis() - g_startMs;
+  return l;
 }
 
 void checkNow() {

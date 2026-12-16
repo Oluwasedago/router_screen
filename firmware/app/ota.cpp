@@ -12,7 +12,10 @@
 #include "config.h"
 #include "eventlog.h"
 #include "histstore.h"
+#include "status.h"
+#include "touchguard.h"
 #include "ui.h"
+#include "version.h"
 
 // Without this the Arduino core marks every new firmware good before setup().
 extern "C" bool verifyRollbackLater() { return true; }
@@ -107,6 +110,14 @@ void onDone() {
   ESP.restart();
 }
 
+// Read-only diagnostics for the PC (2026-12-16: look into the outage log
+// without a USB cable). Same login as updates; no device names, addresses of
+// other devices or passwords in any of them.
+void sendText(const std::string& body) {
+  if (!g_srv->authenticate(kUser, OTA_PASSWORD)) return g_srv->requestAuthentication(DIGEST_AUTH);
+  g_srv->send(200, "text/plain; charset=utf-8", body.c_str());
+}
+
 }  // namespace
 
 void loop(uint32_t) {
@@ -116,6 +127,12 @@ void loop(uint32_t) {
     const char* hdrs[] = {"Content-Type"};
     g_srv->collectHeaders(hdrs, 1);
     g_srv->on("/update", HTTP_POST, onDone, onChunk);
+    g_srv->on("/log", HTTP_GET, [] { sendText(status::logText()); });
+    g_srv->on("/diag", HTTP_GET, [] { sendText(std::string("firmware " FW_VERSION "\n") + touchguard::text() + status::loadText()); });
+    g_srv->on("/hist", HTTP_GET, [] {
+      const int r = g_srv->arg("r") == "2" ? 2 : 1;
+      sendText(histstore::csv(r, static_cast<uint32_t>(time(nullptr))));
+    });
     g_srv->onNotFound([] { g_srv->send(404, "text/plain", "not here\n"); });
     g_srv->begin();
     g_note = "update page on port 8032";

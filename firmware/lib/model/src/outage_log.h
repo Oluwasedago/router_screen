@@ -27,6 +27,7 @@ enum class EventType : uint8_t {
   ScreenRestart = 9,     // this screen started; detail = RestartKind (instant)
   WanReconnect = 10,     // the internet connection restarted without a seen outage (instant)
   HeavyLoss = 11,        // 10 % or more of internet echoes lost over 5 min
+  TouchRecovered = 12,   // touch stopped answering and the screen brought it back; detail 1 = bus, 2 = chip (instant)
   Count                  // keep last
 };
 constexpr int kEventTypes = static_cast<int>(EventType::Count);

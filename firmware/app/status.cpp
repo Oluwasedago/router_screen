@@ -19,6 +19,7 @@
 #include "histstore.h"
 #include "rtc.h"
 #include "sound.h"
+#include "touchguard.h"
 #include "ota.h"
 #include "chime.h"
 #include "model.h"
@@ -32,6 +33,7 @@ constexpr uint32_t kRebootExpectMs = 75000;  // measured ~72 s on the 5690 Pro (
 // Free heap now / lowest since boot, PSRAM free, and the network tasks' unused
 // stack. Short form for the About page, long form for the serial log.
 std::string memText(bool full = false);
+std::string loadShort();
 
 // ---- Live data -> ui::State ----
 ui::State* g_stp = nullptr;
@@ -173,14 +175,17 @@ void fillAbout() {
                       {"Chip temp", temp},
                       {"Last start", g_restart},
                       {"Memory", memText()},
-                      {"Router login", g_n.authFailed ? "REFUSED" : (g_n.everReached ? "ok" : "not yet")}};
+                      {"Router login", g_n.authFailed ? "REFUSED" : (g_n.everReached ? "ok" : "not yet")},
+                      {"Touch", touchguard::summary()},
+                      {"Router load", loadShort()}};
   // Good / fair / bad next to the hardware values (thresholds in model.h)
   auto r = [](model::Rating x) { return std::make_pair(static_cast<int8_t>(x.level), std::string(x.word)); };
   const std::pair<int8_t, std::string> none{-1, ""};
   const model::Rating mem = model::rateMemory(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
                                               heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
   g_st.aboutScreenRate = {none, none, none, g_n.wifiUp ? r(model::rateSignal(g_n.rssi)) : none, none, none,
-                          none, none, r(model::rateTemp(tc)), none, r(mem), none};
+                          none, none, r(model::rateTemp(tc)), none, r(mem), none,
+                          touchguard::counters().errors ? std::make_pair(int8_t(1), std::string("errors")) : none, none};
 }
 
 // "since 12:04" when the clock is set, else "for 3:20".
@@ -394,7 +399,8 @@ void fillLog() {
       r.when = "time not known (no internet time yet)";
     }
     const bool instant = e.type == Type::RouterRestart || e.type == Type::RebootFromScreen ||
-                         e.type == Type::ScreenRestart || e.type == Type::WanReconnect;
+                         e.type == Type::ScreenRestart || e.type == Type::WanReconnect ||
+                         e.type == Type::TouchRecovered;
     r.open = e.open;
     r.severe = e.type == Type::LineDown || e.type == Type::NoInternet || e.type == Type::RouterSilent;
     uint32_t d = e.dur;
@@ -796,6 +802,16 @@ void logStatus(uint32_t now) {
                 g_n.jitterMs, model::moodName(g_st.home.mood),
                 static_cast<unsigned long>(g_n.polls), memText(true).c_str());
 }
+// "1.5 calls/s, 2.1 kB/s" over the time since start.
+std::string loadShort() {
+  const net::Load l = net::load();
+  const double s = l.sinceMs / 1000.0;
+  if (s < 10) return "measuring...";
+  char b[64];
+  snprintf(b, sizeof b, "%.2f calls/s, %.1f kB/s", l.tr064Requests / s, (l.tr064BytesOut + l.tr064BytesIn) / 1024.0 / s);
+  return b;
+}
+
 std::string memText(bool full) {
   char b[160];
   const unsigned heap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
@@ -835,6 +851,55 @@ void update(uint32_t now, bool live, double& tgtDn, double& tgtUp) {
 }
 
 void refreshAbout() { fillAbout(); }
+
+std::string loadText() {
+  const net::Load l = net::load();
+  const double s = l.sinceMs / 1000.0 > 1 ? l.sinceMs / 1000.0 : 1;
+  const double tr = l.tr064BytesOut + l.tr064BytesIn;
+  // Echo: 64 B payload + 28 B headers each way; DNS about 80 B out and back.
+  const double echoBytes = (l.echoRouter + l.echoInet) * 92.0 * 2;
+  const double dnsBytes = l.dnsQueries * 80.0 * 2;
+  char b[900];
+  snprintf(b, sizeof b,
+           "since start %.0f s (%.1f h)\n"
+           "TR-064 to router: %lu requests (%.2f/s, each a new TCP connection), %lu failed, %lu answered 401 (digest login rounds)\n"
+           "  bytes out %.1f kB, in %.1f kB, together %.2f kB/s = %.1f kbit/s; time in calls avg %.0f ms, max %lu ms\n"
+           "Echo (ping) to router: %lu sent, %lu lost (%.2f %%)\n"
+           "Echo to internet: %lu sent, %lu lost (%.2f %%)\n"
+           "DNS queries: %lu, %lu failed; TCP probes to 1.1.1.1:443: %lu; check rounds: %lu\n"
+           "check traffic about %.3f kB/s = %.2f kbit/s (estimate from counts)\n"
+           "all screen traffic about %.1f kbit/s = %.4f %% of a 41 Mbit/s upload\n"
+           "memory: %s\n",
+           s, s / 3600, static_cast<unsigned long>(l.tr064Requests), l.tr064Requests / s,
+           static_cast<unsigned long>(l.tr064Failures), static_cast<unsigned long>(l.tr064Unauthorized),
+           l.tr064BytesOut / 1024.0, l.tr064BytesIn / 1024.0, tr / 1024 / s, tr * 8 / 1000 / s,
+           l.tr064Requests ? static_cast<double>(l.tr064MsTotal) / l.tr064Requests : 0.0,
+           static_cast<unsigned long>(l.tr064MsMax), static_cast<unsigned long>(l.echoRouter),
+           static_cast<unsigned long>(l.echoRouterLost), l.echoRouter ? 100.0 * l.echoRouterLost / l.echoRouter : 0.0,
+           static_cast<unsigned long>(l.echoInet), static_cast<unsigned long>(l.echoInetLost),
+           l.echoInet ? 100.0 * l.echoInetLost / l.echoInet : 0.0, static_cast<unsigned long>(l.dnsQueries),
+           static_cast<unsigned long>(l.dnsFailures), static_cast<unsigned long>(l.tcpProbes),
+           static_cast<unsigned long>(l.checkRounds), (echoBytes + dnsBytes) / 1024 / s, (echoBytes + dnsBytes) * 8 / 1000 / s,
+           (tr + echoBytes + dnsBytes) * 8 / 1000 / s, (tr + echoBytes + dnsBytes) * 8 / s / 41e6 * 100, memText(true).c_str());
+  return b;
+}
+
+std::string logText() {
+  std::string out = "start (local time),duration_s,open,event\n";
+  for (const auto& e : evlog::entries()) {
+    char t[32] = "time not known";
+    if (e.start) {
+      const time_t tt = e.start;
+      struct tm lt;
+      localtime_r(&tt, &lt);
+      strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", &lt);
+    }
+    char b[128];
+    snprintf(b, sizeof b, "%s,%lu,%s,%s\n", t, static_cast<unsigned long>(e.dur), e.open ? "open" : "", evlog::name(e));
+    out += b;
+  }
+  return out;
+}
 
 void forceRebuild() { g_structSig.clear(); }
 

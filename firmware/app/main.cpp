@@ -28,6 +28,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "status.h"
+#include "touchguard.h"
 #include "ui.h"
 #include "version.h"
 
@@ -67,7 +68,7 @@ void flush(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
 void readTouch(lv_indev_t*, lv_indev_data_t* data) {
   static hw::TouchPoint last;
   hw::TouchPoint p;
-  const bool pressed = hw::touchRead(p) && p.pressed;
+  const bool pressed = touchguard::read(p, millis());  // counts I2C errors apart from "no touch"
   if (pressed) last = p;
   const bool swallow = ui::touch(pressed, millis());
   data->state = (pressed && !swallow) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
@@ -125,6 +126,12 @@ void runCommand(const std::string& c) {
                 : a == "reminder" ? sound::Chime::Reminder : sound::Chime::Test);
   } else if (c == "shot") {
     sendShot();
+  } else if (c == "touchdiag") {
+    touchguard::print(Serial);
+  } else if (c == "netload") {
+    Serial.print(status::loadText().c_str());
+  } else if (c == "logdump") {
+    Serial.print(status::logText().c_str());
   }
 }
 
@@ -258,6 +265,14 @@ void setup() {
   const bool disp = displayBegin();
   const bool touch = hw::touchBegin();
   hw::touchSetMapping(hw::touchMappingForRotation(kRotation), kW, kH);
+  // Touch recovery may reset the touch chip; its reset line restarts the panel
+  // too, so the display is set up again and LVGL redraws everything.
+  touchguard::begin([]() -> bool {
+    const bool ok = hw::lcdReset() && gfx->begin(kLcdSpiHz, SPI_MODE0);
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_invalidate(lv_layer_top());
+    return ok;
+  });
   gfx->fillScreen(RGB565(0xF2, 0xF5, 0xF9));
 
   lv_init();
@@ -361,6 +376,7 @@ void loop() {
   // Keep this firmware (cancel rollback) once it has reached the router, or ran 3 min.
   if (!ota::good() && millis() > 60000 && (millis() > 180000 || net::snapshot().routerReachable)) ota::markGood();
   pollButton(millis());
+  touchguard::tick(millis());
   tick();
   ui::tick(millis());
   lv_timer_handler();

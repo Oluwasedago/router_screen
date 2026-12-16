@@ -77,6 +77,16 @@ struct Snapshot {
 enum class Action { Reconnect, Reboot, GuestToggle, GuestNewPassword, Refresh, Block, Unblock };  // Block/Unblock: arg = IPv4
 
 // Run the internet checks now (Diagnose "check again").
+// What the screen has sent since it started (owner question 2026-12-16: is
+// the screen a load on the router?). One TR-064 request = one TCP connection.
+struct Load {
+  uint32_t tr064Requests = 0, tr064Failures = 0, tr064Unauthorized = 0, tr064MsTotal = 0, tr064MsMax = 0;
+  uint64_t tr064BytesOut = 0, tr064BytesIn = 0;
+  uint32_t echoRouter = 0, echoRouterLost = 0, echoInet = 0, echoInetLost = 0;
+  uint32_t dnsQueries = 0, dnsFailures = 0, tcpProbes = 0, checkRounds = 0;
+  uint32_t sinceMs = 0;
+};
+Load load();
 void checkNow();
 
 void begin();
