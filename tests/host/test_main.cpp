@@ -458,17 +458,111 @@ static void testScreenLinkAndEvents() {
 }
 
 static void testApHop() {
-  model::ApHop h;
-  CHECK(!h.update(true, 1000));
-  CHECK(!h.update(true, 60000));   // silent 59 s
-  CHECK(h.update(true, 61001));    // silent 60 s on a good link: hop
-  CHECK(!h.update(true, 62000));   // the count starts again
-  CHECK(!h.update(true, 200000));  // silent again, but within 5 min of the hop
-  CHECK(h.update(true, 361001));   // 5 min after the last hop
-  CHECK(!h.update(false, 370000)); // router answers: reset
-  CHECK(!h.update(true, 400000));
-  CHECK(!h.update(true, 459000));
-  CHECK(h.update(true, 700000));   // silent long enough and 5 min passed
+  using S = model::ApHop::Sample;
+  // Silent router: every call fails -> hop once the 60 s window is half full and >= 8 calls
+  {
+    model::ApHop h;
+    bool hop = false;
+    uint32_t t = 1000;
+    for (; t <= 40000 && !hop; t += 3000) hop = h.update(S::Fail, t);
+    CHECK(hop && t > 31000);  // not before 30 s of failures
+  }
+  // Lossy link as seen 2026-12-16: about 80 % of calls fail -> hop
+  {
+    model::ApHop h;
+    bool hop = false;
+    for (int i = 0; i < 30 && !hop; ++i) hop = h.update(i % 5 == 0 ? S::Ok : S::Fail, 1000 + i * 2000);
+    CHECK(hop);
+  }
+  // Mostly fine (30 % fail) -> stay
+  {
+    model::ApHop h;
+    bool hop = false;
+    for (int i = 0; i < 100; ++i) hop = hop || h.update(i % 10 < 3 ? S::Fail : S::Ok, 1000 + i * 2000);
+    CHECK(!hop);
+  }
+  // Skip (weak link, reboot) clears the window; at most one hop per 5 min
+  {
+    model::ApHop h;
+    uint32_t t = 1000;
+    for (int i = 0; i < 10; ++i, t += 2000) CHECK(!h.update(S::Fail, t));  // 18 s: too short
+    h.update(S::Skip, t);
+    CHECK(!h.update(S::Fail, t + 2000));
+    bool hop = false;
+    for (int i = 0; i < 40 && !hop; ++i) { t += 2000; hop = h.update(S::Fail, t); }
+    CHECK(hop);
+    const uint32_t first = t;
+    hop = false;
+    for (; t < first + 290000 && !hop; t += 2000) hop = h.update(S::Fail, t + 2000);
+    CHECK(!hop);  // within 5 min of the last hop
+    for (int i = 0; i < 40 && !hop; ++i) { t += 2000; hop = h.update(S::Fail, t); }
+    CHECK(hop && t - first >= model::ApHop::kHopEveryMs);
+  }
+  // Avoidance doubles for the same access point, resets for another one or after 6 h
+  {
+    model::ApHop h;
+    const uint32_t m = 60000;
+    CHECK(h.avoidMs(0xAA, 0) == 10 * m);
+    CHECK(h.avoidMs(0xAA, 20 * m) == 20 * m);   // failed again soon after the ban
+    CHECK(h.avoidMs(0xAA, 50 * m) == 40 * m);
+    CHECK(h.avoidMs(0xBB, 100 * m) == 10 * m);  // another access point
+    CHECK(h.avoidMs(0xBB, 100 * m + 10 * m + 7 * 3600000u) == 10 * m);  // long after
+    model::ApHop c;
+    uint32_t last = 0;
+    for (int i = 0; i < 10; ++i) last = c.avoidMs(0xCC, i * m);
+    CHECK(last == model::ApHop::kMaxAvoidMs);
+  }
+}
+
+static void testUpdateStep() {
+  using model::UpdateStep;
+  model::UpdateGate g;
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // nothing approved
+  g.approved = true;
+  g.approvedVersion = "8.52";
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // info not read yet: keep the approval
+  g.infoKnown = true;
+  g.available = true;
+  g.version = "8.52";
+  g.timeKnown = true;
+  g.routerOk = true;
+  g.hour = 14;
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // daytime
+  g.hour = 3;
+  g.minute = 0;
+  CHECK(model::updateStep(g) == UpdateStep::Install);
+  g.minute = 29;
+  CHECK(model::updateStep(g) == UpdateStep::Install);
+  g.minute = 30;
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // window over, wait for the next night
+  g.minute = 5;
+  g.sentRecently = true;
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // already sent
+  g.sentRecently = false;
+  g.routerOk = false;
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // router away
+  g.routerOk = true;
+  g.timeKnown = false;
+  CHECK(model::updateStep(g) == UpdateStep::Wait);  // no clock, never guess the night
+  g.timeKnown = true;
+  g.version = "8.53";
+  CHECK(model::updateStep(g) == UpdateStep::Drop);  // another version: ask again
+  g.version = "8.52";
+  g.available = false;
+  CHECK(model::updateStep(g) == UpdateStep::Drop);  // installed some other way
+}
+
+static void testUpdateChime() {
+  model::UpdateChime c;
+  const uint32_t h = model::UpdateChime::kEveryMs;
+  CHECK(!c.step(false, true, 1000));
+  CHECK(c.step(true, true, 2000));            // at once
+  CHECK(!c.step(true, true, 2000 + h - 1));
+  CHECK(c.step(true, true, 2000 + h));        // an hour later
+  CHECK(!c.step(true, false, 2000 + 2 * h));  // quiet hours: silent...
+  CHECK(c.step(true, true, 2000 + 2 * h + 5));  // ...then at the first allowed moment
+  CHECK(!c.step(false, true, 2000 + 2 * h + 10));  // approved: stops
+  CHECK(c.step(true, true, 2000 + 2 * h + 20));  // a new update: at once again
 }
 
 static void testOutageLog() {
@@ -652,6 +746,15 @@ static void testAgainstMock(const std::string& host, int port) {
   CHECK_RESULT(c.getDeviceInfo(di), Result::Timeout);
   t.setTimeoutMs(3000);
   CHECK(setScenario(control, "normal"));
+
+  // Router update info and auto-update mode (UserInterface:1).
+  tr064::UpdateInfo up;
+  CHECK_RESULT(c.getUpdateInfo(up), Result::Ok);
+  CHECK(!up.available && up.autoMode == "all" && up.current == "279.08.51");
+  CHECK_RESULT(c.setAutoUpdateMode("notify"), Result::Ok);
+  CHECK_RESULT(c.getUpdateInfo(up), Result::Ok);
+  CHECK(up.autoMode == "notify");
+  CHECK_RESULT(c.checkForUpdate(), Result::Ok);
 
   // Reboot: reply, then away, then back with uptime reset.
   sleepMs(1200);
@@ -1065,6 +1168,8 @@ int main(int argc, char** argv) {
   testScreenLinkAndEvents();
   testOutageLog();
   testApHop();
+  testUpdateStep();
+  testUpdateChime();
   testRatings();
   testPingWindowAndDns();
   testHistory();

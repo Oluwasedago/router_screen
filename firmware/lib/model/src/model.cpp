@@ -210,17 +210,65 @@ EventConditions eventConditions(const EventInput& in) {
   return c;
 }
 
-bool ApHop::update(bool silentOnGoodLink, uint32_t nowMs) {
-  if (!silentOnGoodLink) {
-    silentSince_ = 0;
+bool ApHop::update(Sample s, uint32_t nowMs) {
+  if (s == Sample::Skip) {  // not this access point's fault: forget the window
+    n_ = 0;
     return false;
   }
-  if (!silentSince_) silentSince_ = nowMs ? nowMs : 1;
-  if (nowMs - silentSince_ < kSilentMs) return false;
+  at_[head_] = nowMs;
+  fail_[head_] = s == Sample::Fail;
+  head_ = (head_ + 1) % kRing;
+  if (n_ < kRing) ++n_;
+  int total = 0, failed = 0;
+  uint32_t oldest = nowMs;
+  for (int i = 0; i < n_; ++i) {
+    const int k = (head_ - 1 - i + kRing) % kRing;
+    if (nowMs - at_[k] > kWindowMs) break;
+    ++total;
+    failed += fail_[k];
+    oldest = at_[k];
+  }
+  // Need the window mostly filled, so a short burst right after joining is not enough.
+  if (total < kMinSamples || nowMs - oldest < kWindowMs / 2) return false;
+  if (failed * 100 < kBadPct * total) return false;
   if (hopped_ && nowMs - lastHop_ < kHopEveryMs) return false;
   hopped_ = true;
   lastHop_ = nowMs;
-  silentSince_ = 0;
+  n_ = 0;
+  return true;
+}
+
+uint32_t ApHop::avoidMs(uint64_t apId, uint32_t nowMs) {
+  if (apId == badId_ && strikes_ > 0 &&
+      static_cast<int32_t>(nowMs - banEnd_) < static_cast<int32_t>(kStrikeMemoryMs))  // also while still banned
+    ++strikes_;
+  else
+    strikes_ = 1;
+  badId_ = apId;
+  uint32_t ms = kAvoidMs;
+  for (int i = 1; i < strikes_ && ms < kMaxAvoidMs; ++i) ms *= 2;
+  if (ms > kMaxAvoidMs) ms = kMaxAvoidMs;
+  banEnd_ = nowMs + ms;
+  return ms;
+}
+
+UpdateStep updateStep(const UpdateGate& g) {
+  if (!g.approved) return UpdateStep::Wait;
+  if (g.infoKnown && (!g.available || g.version != g.approvedVersion)) return UpdateStep::Drop;
+  if (!g.infoKnown || !g.timeKnown || !g.routerOk || g.sentRecently) return UpdateStep::Wait;
+  if (g.hour == kUpdateHour && g.minute < 30) return UpdateStep::Install;
+  return UpdateStep::Wait;
+}
+
+bool UpdateChime::step(bool waiting, bool maySound, uint32_t nowMs) {
+  if (!waiting) {
+    had_ = false;
+    return false;
+  }
+  if (!maySound) return false;
+  if (had_ && nowMs - last_ < kEveryMs) return false;
+  had_ = true;
+  last_ = nowMs;
   return true;
 }
 

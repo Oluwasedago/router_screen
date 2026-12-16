@@ -107,6 +107,11 @@ class Router:
             raise ValueError("unknown wan mode: %s" % wan_mode)
         self.wan_mode = wan_mode
         self.busy_secs = busy_secs
+        # Router firmware update (UserInterface:1), like a FRITZ!Box 5690 Pro on
+        # FRITZ!OS 8.51 (read 2026-12-16). set_update_available() offers a version.
+        self.fw = "279.08.51"
+        self.update_mode = "all"
+        self.update_version = ""
         self.scenario = "normal"
         self.ext_ip_n = 1
         # Same layout as a FRITZ!Box 5690 Pro (probe, 2026-12-04): one main
@@ -285,6 +290,33 @@ class Router:
                 w["enable"] = args.get("NewEnable", "1") in ("1", "true")
                 return []
 
+        if service == "UserInterface:1":
+            if action == "GetInfo":
+                return [("NewUpgradeAvailable", "1" if self.update_version else "0"),
+                        ("NewPasswordRequired", "0"), ("NewPasswordUserSelectable", "1"),
+                        ("NewWarrantyDate", "0001-01-01T00:00:00"),
+                        ("NewX_AVM-DE_Version", self.update_version), ("NewX_AVM-DE_DownloadURL", ""),
+                        ("NewX_AVM-DE_InfoURL", ""), ("NewX_AVM-DE_UpdateState", "Stopped"),
+                        ("NewX_AVM-DE_BuildType", "Release"), ("NewX_AVM-DE_SetupAssistantStatus", "0")]
+            if action == "X_AVM-DE_GetInfo":
+                return [("NewX_AVM-DE_AutoUpdateMode", self.update_mode), ("NewX_AVM-DE_UpdateTime", ""),
+                        ("NewX_AVM-DE_LastFwVersion", ""), ("NewX_AVM-DE_LastInfoUrl", ""),
+                        ("NewX_AVM-DE_CurrentFwVersion", self.fw), ("NewX_AVM-DE_UpdateSuccessful", "unknown")]
+            if action == "X_AVM-DE_SetConfig":
+                mode = args.get("NewX_AVM-DE_AutoUpdateMode", "")
+                if mode not in ("notify", "important", "all"):  # the 5690 Pro refuses "check" and "off" (402)
+                    raise SoapFault(402, "Invalid Args")
+                self.update_mode = mode
+                return []
+            if action == "X_AVM-DE_CheckUpdate":
+                return []
+            if action == "X_AVM-DE_DoUpdate":
+                if not self.update_version:
+                    return [("NewUpgradeAvailable", "0"), ("NewX_AVM-DE_UpdateState", "Stopped")]
+                self.fw, self.update_version = self.update_version, ""
+                threading.Timer(0.5, self._reboot_now).start()  # installs, then restarts
+                return [("NewUpgradeAvailable", "1"), ("NewX_AVM-DE_UpdateState", "Started")]
+
         if key == ("DeviceConfig:1", "Reboot"):
             # Reply first, then go down shortly after, like a real router.
             threading.Timer(0.5, self._reboot_now).start()
@@ -301,6 +333,7 @@ SERVICES = [
     # (service type suffix, control URL, device it lives under)
     ("DeviceInfo:1", "/upnp/control/deviceinfo", "root"),
     ("DeviceConfig:1", "/upnp/control/deviceconfig", "root"),
+    ("UserInterface:1", "/upnp/control/userif", "root"),
     ("Hosts:1", "/upnp/control/hosts", "lan"),
     ("WLANConfiguration:1", "/upnp/control/wlanconfig1", "lan"),
     ("WLANConfiguration:2", "/upnp/control/wlanconfig2", "lan"),

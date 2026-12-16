@@ -13,6 +13,7 @@ const char* const Client::kWanIp = "urn:dslforum-org:service:WANIPConnection:1";
 const char* const Client::kWanCommon = "urn:dslforum-org:service:WANCommonInterfaceConfig:1";
 const char* const Client::kHosts = "urn:dslforum-org:service:Hosts:1";
 const char* const Client::kHostFilter = "urn:dslforum-org:service:X_AVM-DE_HostFilter:1";
+const char* const Client::kUserIf = "urn:dslforum-org:service:UserInterface:1";
 
 std::string Client::wlanService(int n) {
   return "urn:dslforum-org:service:WLANConfiguration:" + std::to_string(n);
@@ -367,6 +368,36 @@ Result Client::reconnect() {
 Result Client::reboot() {
   Args a;
   return call(kDeviceConfig, "Reboot", {}, a);
+}
+
+Result Client::getUpdateInfo(UpdateInfo& o) {
+  Args a;
+  Result r = call(kUserIf, "GetInfo", {}, a);
+  if (r != Result::Ok) return r;
+  o.available = get(a, "NewUpgradeAvailable") == "1";
+  o.version = get(a, "NewX_AVM-DE_Version");
+  o.state = get(a, "NewX_AVM-DE_UpdateState");
+  Args b;
+  r = call(kUserIf, "X_AVM-DE_GetInfo", {}, b);
+  if (r != Result::Ok) return r;
+  o.autoMode = get(b, "NewX_AVM-DE_AutoUpdateMode");
+  o.current = get(b, "NewX_AVM-DE_CurrentFwVersion");
+  return r;
+}
+
+Result Client::checkForUpdate() {
+  Args a;
+  return call(kUserIf, "X_AVM-DE_CheckUpdate", {}, a);
+}
+
+Result Client::startUpdate() {
+  Args a;
+  return call(kUserIf, "X_AVM-DE_DoUpdate", {}, a);
+}
+
+Result Client::setAutoUpdateMode(const std::string& mode) {
+  Args a;
+  return call(kUserIf, "X_AVM-DE_SetConfig", {{"NewX_AVM-DE_AutoUpdateMode", mode}}, a);
 }
 
 }  // namespace tr064

@@ -282,7 +282,7 @@ struct {
   bool darkBuilt = false;
 
   // PIN pad (reboot the router, or block/allow one device)
-  enum class PinFor { Reboot, Block } pinFor = PinFor::Reboot;
+  enum class PinFor { Reboot, Block, UpdateTonight, UpdateNow } pinFor = PinFor::Reboot;
   bool pinBlock = true;   // PinFor::Block: block (true) or allow again (false)
   std::string selName, selIp;  // device chosen on the Devices page
   std::string pinEntry;
@@ -544,6 +544,8 @@ const char* const kRailIcons[5] = {IC_HOME, IC_DEVICES, IC_PULSE, IC_POWER, IC_S
 
 // Icon with its name under it (user, 2026-12-14: names make it easier to use);
 // the active page sits on an accent tint.
+bool updateWaiting();
+
 void buildRail(lv_obj_t* scr) {
   lv_obj_t* rail = box(scr, 0, 0, kRail, kH);
   fill(rail, P.rail);
@@ -565,6 +567,11 @@ void buildRail(lv_obj_t* scr) {
     lv_obj_align(icon, LV_ALIGN_CENTER, 0, -8);
     lv_obj_t* name = label(b, &inter_12, col, kPages[i]);
     lv_obj_align(name, LV_ALIGN_CENTER, 0, 15);
+    if (static_cast<Page>(i) == Page::Actions && updateWaiting()) {  // a router update waits for approval
+      lv_obj_t* d = box(b, (kRail - 1) / 2 + 9, h / 2 - 22, 9, 9);
+      fill(d, P.acc);
+      lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    }
   }
 }
 
@@ -637,7 +644,12 @@ const char* subTitle() {
     case Sub::AboutRouter: return "About router";
     case Sub::AboutScreen: return "About screen";
     case Sub::Pin:
-      return S.pinFor == decltype(S.pinFor)::Reboot ? "Reboot router" : S.pinBlock ? "Block device" : "Allow device";
+      switch (S.pinFor) {
+        case decltype(S.pinFor)::Reboot: return "Reboot router";
+        case decltype(S.pinFor)::UpdateTonight: return "Update router tonight";
+        case decltype(S.pinFor)::UpdateNow: return "Update router now";
+        default: return S.pinBlock ? "Block device" : "Allow device";
+      }
     case Sub::Device: return "Device";
     case Sub::Log: return "Outage log";
     case Sub::History: return "History";
@@ -1326,9 +1338,11 @@ bool splitsAWord(const char* text, const lv_font_t* f, int width) {
 
 // Action card (design tokens): an icon on a tinted square, the name, one small
 // line. tone: 0 accent, 1 ok, 2 muted, 3 danger (Reboot: tinted red card).
+int g_actionCut = 0;  // card height given to the router-update strip under the cards
+
 lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, const char* small, int tone) {
   constexpr int y = 10;
-  const int w = (kBodyW - 3 * 8) / 4, h = kBodyBottom - y - 26;
+  const int w = (kBodyW - 3 * 8) / 4, h = kBodyBottom - y - 26 - g_actionCut;
   lv_obj_t* c = card(scr, kBodyX + i * (w + 8), y, w, h);
   const lv_color_t col = tone == 0 ? P.acc : tone == 1 ? P.ok : tone == 2 ? P.mut : P.bad;
   if (tone == 3) tint(c, P.bad);
@@ -1354,7 +1368,68 @@ lv_obj_t* actionCard(lv_obj_t* scr, int i, const char* icon, const char* name, c
   return c;
 }
 
+// "279.08.52" -> "8.52" (FRITZ!OS naming); anything else unchanged.
+std::string shortFw(const std::string& v) {
+  const size_t dot = v.find('.');
+  if (dot == std::string::npos || dot + 1 >= v.size()) return v;
+  std::string r = v.substr(dot + 1);
+  if (r.size() > 1 && r[0] == '0') r.erase(0, 1);
+  return r;
+}
+
+bool updateWaiting() { return S.st->updAvailable && S.st->updApproved.empty() && !S.st->updRunning; }
+
+// Router update strip (owner 2026-12-16): the router only reports new
+// firmware; the owner approves it here with the PIN, for tonight at 03:00 or now.
+void updateStrip(lv_obj_t* scr, int y, int h) {
+  const ui::State& st = *S.st;
+  lv_obj_t* c = card(scr, kBodyX, y, kBodyW, h);
+  const bool approved = !st.updApproved.empty();
+  if (!st.updRunning) tint(c, P.acc);
+  lv_obj_t* ic = label(c, &lucide_22, P.acc, IC_ROUTER);
+  lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
+  const std::string ver = st.updVersion.empty() ? std::string("New router firmware") : "FRITZ!OS " + shortFw(st.updVersion);
+  std::string title, line;
+  if (st.updRunning) {
+    title = "Router update running";
+    line = "It restarts by itself, about 5 min";
+  } else if (approved) {
+    title = ver + " approved";
+    line = "Installs tonight at 03:00";
+  } else {
+    title = ver + " is ready";
+    line = "Installs only when you approve";
+  }
+  labelAt(c, &inter_14sb, P.ink, title.c_str(), 46, h / 2 - 19, 190);
+  labelAt(c, &inter_12, P.mut, line.c_str(), 46, h / 2 + 1, 190);
+  if (st.updRunning) return;
+  if (approved) {
+    lv_obj_t* x = pill(c, 96, 32, P.s2, P.ink, "Cancel", &inter_14);
+    lv_obj_align(x, LV_ALIGN_RIGHT_MID, -10, 0);
+    onClick(x, [](lv_event_t*) {
+      if (S.cb.updateCancel) S.cb.updateCancel();
+    });
+    return;
+  }
+  auto ask = [](lv_event_t* e) {
+    if (S.st->rebootPin.empty()) {
+      toast("Set REBOOT_PIN in secrets.h to approve updates");
+      return;
+    }
+    S.pinFor = fromUser(e) ? decltype(S.pinFor)::UpdateNow : decltype(S.pinFor)::UpdateTonight;
+    go(Page::Actions, Sub::Pin);
+  };
+  lv_obj_t* now = pill(c, 56, 32, P.s2, P.ink, "Now", &inter_14);
+  lv_obj_align(now, LV_ALIGN_RIGHT_MID, -10, 0);
+  onClick(now, ask, asUser(1));
+  lv_obj_t* night = pill(c, 96, 32, P.acc, lv_color_white(), "Tonight 3:00", &inter_14);
+  lv_obj_align(night, LV_ALIGN_RIGHT_MID, -72, 0);
+  onClick(night, ask, asUser(0));
+}
+
 void buildActions(lv_obj_t* scr) {
+  const bool strip = S.st->updAvailable || S.st->updRunning || !S.st->updApproved.empty();
+  g_actionCut = strip ? 62 : 0;
   // Order: Reconnect, Guest Wi-Fi, Screensaver, Reboot router (the biggest step last, user 2026-12-13).
   // Reconnect drops everyone's internet for a few seconds: hold to confirm.
   lv_obj_t* a = actionCard(scr, 0, IC_REFRESH, "Reconnect", "hold to re-dial", 0);
@@ -1386,6 +1461,8 @@ void buildActions(lv_obj_t* scr) {
   });
   lv_obj_t* f = label(scr, &inter_12, P.mut, S.st->lastReboot.c_str());
   lv_obj_align(f, LV_ALIGN_BOTTOM_MID, kRail / 2, -10);
+  if (strip) updateStrip(scr, kBodyBottom - 26 - 54, 54);
+  g_actionCut = 0;
 }
 // ---- Reboot PIN pad ----
 // The PIN comes from secrets.h (REBOOT_PIN). Three wrong tries lock the pad,
@@ -1426,6 +1503,9 @@ void pinKey(lv_event_t* e) {
     if (S.pinFor == decltype(S.pinFor)::Reboot) {
       go(Page::Actions);
       if (S.cb.reboot) S.cb.reboot();
+    } else if (S.pinFor == decltype(S.pinFor)::UpdateTonight || S.pinFor == decltype(S.pinFor)::UpdateNow) {
+      go(Page::Actions);
+      if (S.cb.updateApprove) S.cb.updateApprove(S.pinFor == decltype(S.pinFor)::UpdateNow);
     } else {
       go(Page::Devices, Sub::Device);
       if (S.cb.blockDevice) S.cb.blockDevice(S.selIp.c_str(), S.pinBlock);

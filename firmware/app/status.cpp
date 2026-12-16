@@ -16,6 +16,7 @@
 
 #include "config.h"
 #include "eventlog.h"
+#include "settings.h"
 #include "histstore.h"
 #include "rtc.h"
 #include "sound.h"
@@ -114,6 +115,27 @@ std::string lossText() {
   return t;
 }
 
+// "279.08.52" -> "8.52" (FRITZ!OS naming); anything else unchanged.
+std::string shortVersion(const std::string& v) {
+  const size_t dot = v.find('.');
+  if (dot == std::string::npos || dot + 1 >= v.size()) return v;
+  std::string r = v.substr(dot + 1);
+  if (r.size() > 1 && r[0] == '0') r.erase(0, 1);
+  return r;
+}
+
+std::string updateText() {
+  if (!g_n.updKnown) return "not read yet";
+  const std::string& m = g_n.upd.autoMode;
+  std::string t = m == "notify" ? "asks on this screen" : m == "all" ? "router installs itself"
+                : m == "important" ? "router installs important ones" : m == "off" ? "off" : m;
+  if (g_n.updating && g_n.rebooting) return t + ", installing now";
+  if (g_n.upd.available)
+    t += ", " + (g_n.upd.version.empty() ? std::string("new version") : shortVersion(g_n.upd.version)) + " ready" +
+         (g_st.updApproved.empty() ? "" : ", tonight 03:00");
+  return t;
+}
+
 void fillAbout() {
   const tr064::DeviceInfo& i = g_n.info;
   const bool have = g_n.everReached;
@@ -131,6 +153,7 @@ void fillAbout() {
   g_st.aboutRouter = {
       {"Model", have ? i.modelName : "-"},
       {"Firmware", have ? i.softwareVersion : "-"},
+      {"Updates", updateText()},
       {"Uptime", have && g_n.routerReachable ? uptimeText(i.uptimeSeconds) : "-"},
       {"Line", line},
       {"Usable speed", g_st.lineKnown && g_n.usableDnMbps > 1
@@ -320,7 +343,12 @@ void trackEvents(uint32_t now) {
   static uint32_t prevUptime = 0;
   static bool prevWanUp = false;
   static uint32_t prevWanUptime = 0;
-  if (g_n.rebooting && !prevRebooting) evlog::instant(Type::RebootFromScreen);
+  if (g_n.rebooting && !prevRebooting) evlog::instant(g_n.updating ? Type::RouterUpdate : Type::RebootFromScreen);
+  static uint32_t prevHops = 0;
+  if (g_n.apHops != prevHops) {
+    prevHops = g_n.apHops;
+    evlog::instant(Type::ApLeft, static_cast<uint8_t>(std::min(g_n.apStrikes, 255)));
+  }
   prevRebooting = g_n.rebooting;
   if (g_n.routerReachable && g_n.info.uptimeSeconds) {
     const bool restarted = prevUptime && g_n.info.uptimeSeconds + 10 < prevUptime;
@@ -400,7 +428,8 @@ void fillLog() {
     }
     const bool instant = e.type == Type::RouterRestart || e.type == Type::RebootFromScreen ||
                          e.type == Type::ScreenRestart || e.type == Type::WanReconnect ||
-                         e.type == Type::TouchRecovered;
+                         e.type == Type::TouchRecovered || e.type == Type::ApLeft ||
+                         e.type == Type::RouterUpdate;
     r.open = e.open;
     r.severe = e.type == Type::LineDown || e.type == Type::NoInternet || e.type == Type::RouterSilent;
     uint32_t d = e.dur;
@@ -750,7 +779,8 @@ void applySnapshot(uint32_t now) {
                     std::to_string(g_st.guestKnown) + "|" + devSig + "|" +
                     std::to_string(g_st.guestCount) + "|" +
                     std::to_string(static_cast<int>(h.mood)) + "|" + g_st.verdict + "|" + g_st.devicesNote +
-                    std::to_string(g_st.routerStale);
+                    std::to_string(g_st.routerStale) + "|" + std::to_string(g_st.updAvailable) +
+                    std::to_string(g_st.updRunning) + g_st.updApproved + g_st.updVersion;
   // Ping/DNS times change every check: only redraw for them while Diagnose is open.
   const bool diag = ui::showingDiagnose();
   for (int i = 0; i < 5; ++i)
@@ -835,6 +865,58 @@ void begin(ui::State* st) { g_stp = st; }
 
 void setRestart(const std::string& text) { g_restart = text; }
 
+// Router firmware update: copy the router's answer, and install an approved
+// version at night (model::updateStep). The approval is one NVS write when
+// given and one when used or dropped.
+void routerUpdate(uint32_t now) {
+  g_st.updKnown = g_n.updKnown;
+  g_st.updAvailable = g_n.updKnown && g_n.upd.available;
+  g_st.updVersion = g_n.upd.version;
+  g_st.updMode = g_n.upd.autoMode;
+  g_st.updRunning = g_n.updating && g_n.rebooting;
+  static uint32_t sentAt = 0;
+  model::UpdateGate gt;
+  gt.approved = !g_st.updApproved.empty();
+  gt.approvedVersion = g_st.updApproved;
+  gt.infoKnown = g_n.updKnown && !g_n.updating;
+  gt.available = g_n.upd.available;
+  gt.version = g_n.upd.version;
+  const time_t t = time(nullptr);
+  gt.timeKnown = t > 1700000000;
+  if (gt.timeKnown) {
+    struct tm lt;
+    localtime_r(&t, &lt);
+    gt.hour = lt.tm_hour;
+    gt.minute = lt.tm_min;
+  }
+  gt.routerOk = g_n.routerReachable && !g_n.rebooting;
+  gt.sentRecently = sentAt && now - sentAt < 2 * 3600000u;
+  // Hourly "ding-dong" while an update waits for approval; never in quiet
+  // hours (22-07, whatever the quiet setting) or with sound off.
+  static model::UpdateChime chime;
+  const bool waiting = g_st.updAvailable && g_st.updApproved.empty() && !g_st.updRunning;
+  const bool night = g_st.home.minuteOfDay < 0 ||
+                     model::inQuietHours(g_st.home.minuteOfDay, ui::kQuietStartMin, ui::kQuietEndMin);
+  if (chime.step(waiting, g_st.soundLevel > 0 && !night, now)) sound::play(sound::Chime::Update);
+  switch (model::updateStep(gt)) {
+    case model::UpdateStep::Install:
+      sentAt = now;
+      Serial.printf("router update: installing approved %s\n", g_st.updApproved.c_str());
+      g_st.updApproved.clear();  // used: the router reports the result after its restart
+      settings::changed();
+      net::request(net::Action::UpdateNow);
+      break;
+    case model::UpdateStep::Drop:
+      Serial.printf("router update: approval for %s dropped (router now offers '%s')\n", g_st.updApproved.c_str(),
+                    g_n.upd.available ? g_n.upd.version.c_str() : "nothing");
+      g_st.updApproved.clear();
+      settings::changed();
+      break;
+    case model::UpdateStep::Wait:
+      break;
+  }
+}
+
 void update(uint32_t now, bool live, double& tgtDn, double& tgtUp) {
   g_n = net::snapshot();
   updateClock();
@@ -843,6 +925,7 @@ void update(uint32_t now, bool live, double& tgtDn, double& tgtUp) {
     return;
   }
   updateStartup(now);
+  routerUpdate(now);  // before applySnapshot: its fields are in the rebuild signature
   applySnapshot(now);
   feedHistory();
   tgtDn = g_tgtDn;

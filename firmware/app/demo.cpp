@@ -8,7 +8,7 @@
 
 namespace demo {
 
-const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns", "loss"};
+const char* const kScenes[kSceneCount] = {"off", "happy", "slow", "nointernet", "weak", "down", "reboot", "dns", "loss", "update"};
 
 int sceneFor(const char* name) {
   for (int i = 0; i < kSceneCount; ++i)
@@ -234,7 +234,13 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
       break;
   }
   g_st.lastReboot = "Router up 2d 04h 17m";
-  g_st.aboutRouter = {{"Model", "FRITZ!Box 5690 Pro"}, {"Firmware", "8.03"}, {"Uptime", "2d 04h 17m"},
+  // Scene "update": a router update waits for approval (Actions strip, rail dot).
+  g_st.updKnown = true;
+  g_st.updAvailable = g_demo == 9;
+  g_st.updVersion = g_demo == 9 ? "279.08.60" : "";
+  g_st.updMode = "notify";
+  g_st.updRunning = false;
+  g_st.aboutRouter = {{"Model", "FRITZ!Box 5690 Pro"}, {"Firmware", "8.03"}, {"Updates", "asks on this screen"}, {"Uptime", "2d 04h 17m"},
                       {"Line", "DSL Up, max 140/44"}, {"Usable speed", "113/41 Mbit/s"},
                       {"Internet", "Connected"}, {"WAN address", "203.0.113.24"}, {"Router address", "192.168.178.1"},
                       {"Wi-Fi", "Home Wi-Fi + guest"}, {"Ping", "9 ms, jitter 2 ms"},

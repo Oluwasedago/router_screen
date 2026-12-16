@@ -25,6 +25,7 @@ namespace {
 constexpr const char* kTz = "CET-1CEST,M3.5.0,M10.5.0/3";
 constexpr uint32_t kPollMs = 2000;
 constexpr uint32_t kChecksEveryMs = 10000, kBlocksEveryMs = 120000;
+constexpr uint32_t kUpdEveryMs = 6 * 3600000u, kUpdCheckEveryMs = 24 * 3600000u;
 constexpr uint32_t kLinkEveryMs = 30000, kHostsEveryMs = 30000, kWlanEveryMs = 15000, kGuestPwEveryMs = 60000;
 
 struct Req {
@@ -321,6 +322,18 @@ void checksTask(void*) {
   }
 }
 
+void readUpdate(tr064::Client& c) {
+  tr064::UpdateInfo u;
+  if (c.getUpdateInfo(u) != tr064::Result::Ok) return;
+  Serial.printf("router update: available=%d version='%s' mode=%s current=%s\n", u.available, u.version.c_str(),
+                u.autoMode.c_str(), u.current.c_str());
+  edit([&](Snapshot& s) {
+    s.upd = u;
+    s.updKnown = true;
+    s.updAtMs = millis();
+  });
+}
+
 void runAction(const Req& q) {
   tr064::Client& c = *g_client;
   tr064::Result r = tr064::Result::Ok;
@@ -344,6 +357,34 @@ void runAction(const Req& q) {
       } else {
         toast(std::string("Reboot failed: ") + tr064::resultName(r));
       }
+      break;
+    case Action::UpdateRead:
+      readUpdate(c);
+      break;
+    case Action::UpdateNow:
+      r = c.startUpdate();
+      if (r == tr064::Result::Ok) {
+        edit([](Snapshot& s) {
+          s.rebooting = true;
+          s.updating = true;
+          s.rebootSentMs = millis();
+          s.rebootHoldMs = 600000;  // download, install, restart: a few minutes
+          s.upd.available = false;
+        });
+        c.reset();
+        g_rxMeter.reset();
+        g_txMeter.reset();
+        toast("Router update started. It restarts by itself; allow about 5 min.");
+      } else {
+        toast(std::string("Update not started: ") + tr064::resultName(r));
+      }
+      break;
+    case Action::UpdateMode:
+      r = c.setAutoUpdateMode(q.arg);
+      readUpdate(c);
+      toast(r == tr064::Result::Ok ? (std::string(q.arg) == "notify" ? "Router now asks before updating."
+                                                                    : "Router updates itself again.")
+                                   : std::string("Change failed: ") + tr064::resultName(r));
       break;
     case Action::GuestToggle: {
       tr064::WlanInfo w;
@@ -405,6 +446,7 @@ void runAction(const Req& q) {
 
 void pollTask(void*) {
   uint32_t lastLink = 0, lastHosts = 0, lastWlan = 0, lastGuestPw = 0, lastBlocks = 0;
+  uint32_t lastUpdCheck = 0, nextUpd = 60000;  // first update check a minute after start
   uint32_t prevUptime = 0;
   bool first = true;
   for (;;) {
@@ -439,7 +481,8 @@ void pollTask(void*) {
       static uint32_t weakSince = 0, lastRoam = 0;
       const int rssi = WiFi.RSSI();
       const uint32_t now = millis();
-      if (rssi < -80) {
+      const bool avoiding = g_avoidUntil && static_cast<int32_t>(g_avoidUntil - now) > 0;
+      if (rssi < -80 && !avoiding) {  // while one is avoided, the weak one is the choice
         if (!weakSince) weakSince = now;
         if (now - weakSince > 120000 && (!lastRoam || now - lastRoam > 600000)) {
           lastRoam = now;
@@ -470,11 +513,26 @@ void pollTask(void*) {
       xSemaphoreTake(g_mu, portMAX_DELAY);
       rebooting = g_snap.rebooting;
       xSemaphoreGive(g_mu);
-      const bool silentOnGoodLink = down(r) && !rebooting && WiFi.RSSI() >= model::kWeakDbm;
-      if (g_hop.update(silentOnGoodLink, millis())) {
-        memcpy(g_avoid, WiFi.BSSID(), 6);
-        g_avoidUntil = millis() + model::ApHop::kAvoidMs;
-        joinBest("router silent for 60 s on a good link");
+      using S = model::ApHop::Sample;
+      const S sample = (rebooting || WiFi.RSSI() < model::kWeakDbm || r == tr064::Result::AuthFailed) ? S::Skip
+                       : r == tr064::Result::Ok                                                        ? S::Ok
+                                                                                                        : S::Fail;
+      if (g_hop.update(sample, millis())) {
+        const uint8_t* b = WiFi.BSSID();
+        uint64_t id = 0;
+        for (int i = 0; i < 6; ++i) id = id << 8 | (b ? b[i] : 0);
+        if (b) memcpy(g_avoid, b, 6);
+        const uint32_t ms = g_hop.avoidMs(id, millis());
+        g_avoidUntil = millis() + ms;
+        edit([&](Snapshot& s) {
+          ++s.apHops;
+          s.apStrikes = g_hop.strikes();
+          s.apAvoidMin = ms / 60000;
+        });
+        char why[80];
+        snprintf(why, sizeof why, "router mostly not answering for 60 s on a good link (avoid %lu min)",
+                 static_cast<unsigned long>(ms / 60000));
+        joinBest(why);
         vTaskDelay(pdMS_TO_TICKS(1000));
         continue;
       }
@@ -494,12 +552,16 @@ void pollTask(void*) {
         g_txMeter.reset();
         c.reset();  // services may move after a router firmware update: discover again
         lastLink = lastHosts = lastWlan = lastGuestPw = lastBlocks = 0;  // re-read everything
+        nextUpd = millis() + 120000;  // after a restart or an update: read the version again
       }
       edit([&](Snapshot& s) {
         s.info = info;
         s.uptimeReset = reset;
-        if (s.rebooting && (reset || info.uptimeSeconds < 300 || millis() - s.rebootSentMs > 240000))
+        if (s.rebooting && (reset || info.uptimeSeconds < 300 || millis() - s.rebootSentMs > s.rebootHoldMs)) {
           s.rebooting = false;
+          s.updating = false;
+          s.rebootHoldMs = 240000;
+        }
       });
 
       tr064::WanStatus wan;
@@ -542,6 +604,18 @@ void pollTask(void*) {
       counted = true;
 
       const uint32_t now = millis();
+      // Router firmware update: once a day ask the router to look (it needs a
+      // while), read the answer 2 min later, and read again every 6 h.
+      if (static_cast<int32_t>(now - nextUpd) >= 0) {
+        if (!lastUpdCheck || now - lastUpdCheck >= kUpdCheckEveryMs) {
+          lastUpdCheck = now;
+          c.checkForUpdate();
+          nextUpd = now + 120000;
+        } else {
+          readUpdate(c);
+          nextUpd = now + kUpdEveryMs;
+        }
+      }
       if (!lastLink || now - lastLink >= kLinkEveryMs) {
         lastLink = now;
         tr064::LinkProperties lp;

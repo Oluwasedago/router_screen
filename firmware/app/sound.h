@@ -7,7 +7,7 @@
 
 namespace sound {
 
-enum class Chime : uint8_t { Test, Alert, Recovered, Reminder };
+enum class Chime : uint8_t { Test, Alert, Recovered, Reminder, Update };  // Update: router update waits
 
 bool begin();             // set up the codec; false = codec not answering
 void play(Chime c);       // start a chime unless one is playing (level 0 = silent)

@@ -95,8 +95,9 @@ void sendShot() {
   lv_refr_now(nullptr);
   Serial.printf("\nSHOT %d %d\n", kW, kH);
   const uint8_t* b = reinterpret_cast<const uint8_t*>(g_shotBuf);
-  for (size_t off = 0, n = kW * kH * 2; off < n; off += 2048) {
-    Serial.write(b + off, std::min<size_t>(2048, n - off));
+  const uint32_t t0 = millis();
+  for (size_t off = 0, n = kW * kH * 2; off < n && millis() - t0 < 20000;) {
+    off += Serial.write(b + off, std::min<size_t>(2048, n - off));  // short writes: send the rest again
     feedLoopWDT();  // a slow reader on the PC must not trip the watchdog
   }
   Serial.println("\nENDSHOT");
@@ -123,7 +124,8 @@ void runCommand(const std::string& c) {
   } else if (c.rfind("sound", 0) == 0) {  // sound test|alert|recovered|reminder
     const std::string a = c.size() > 6 ? c.substr(6) : "test";
     sound::play(a == "alert" ? sound::Chime::Alert : a == "recovered" ? sound::Chime::Recovered
-                : a == "reminder" ? sound::Chime::Reminder : sound::Chime::Test);
+                : a == "reminder" ? sound::Chime::Reminder : a == "update" ? sound::Chime::Update
+                : sound::Chime::Test);
   } else if (c == "shot") {
     sendShot();
   } else if (c == "touchdiag") {
@@ -132,6 +134,16 @@ void runCommand(const std::string& c) {
     Serial.print(status::loadText().c_str());
   } else if (c == "logdump") {
     Serial.print(status::logText().c_str());
+  } else if (c.rfind("rupd", 0) == 0) {
+    // rupd: show; rupd read: ask the router again; rupd ask|auto: router mode "notify" or "all"
+    const std::string arg = c.size() > 5 ? c.substr(5) : "";
+    if (arg == "ask") net::request(net::Action::UpdateMode, "notify");
+    else if (arg == "auto") net::request(net::Action::UpdateMode, "all");
+    else if (arg == "read") net::request(net::Action::UpdateRead);
+    const net::Snapshot n = net::snapshot();
+    Serial.printf("router update: known=%d available=%d version='%s' mode=%s current=%s approved='%s' running=%d\n",
+                  n.updKnown, n.upd.available, n.upd.version.c_str(), n.upd.autoMode.c_str(), n.upd.current.c_str(),
+                  g_st.updApproved.c_str(), n.updating && n.rebooting);
   }
 }
 
@@ -259,6 +271,12 @@ SET_LOOP_TASK_STACK_SIZE(12 * 1024);
 
 void setup() {
   Serial.begin(115200);
+  // A PC that keeps the USB port open but stops reading (seen after every USB
+  // flash) filled the send buffer; each print then waited up to 2 s and the
+  // loop watchdog restarted the screen (core dump 2026-12-16: loopTask in
+  // HWCDC::write from logStatus). Wait at most 5 ms per chunk: log text is
+  // dropped instead. sendShot() retries, as its bytes matter.
+  Serial.setTxTimeoutMs(5);
   pinMode(PIN_BOOT_BUTTON, INPUT_PULLUP);
   Wire.begin(I2C_SDA, I2C_SCL, 400000);
   hw::backlightBegin();
@@ -346,6 +364,26 @@ void setup() {
     if (!cooled(last, 3000, "changing a block")) return;
     net::request(block ? net::Action::Block : net::Action::Unblock, ip);
     ui::toast(block ? "Blocking internet for this device..." : "Allowing internet again...");
+  };
+  cb.updateApprove = [](bool now) {
+    if (now) {
+      static uint32_t last = 0;
+      if (!cooled(last, 60000, "starting an update")) return;
+      g_st.updApproved.clear();
+      net::request(net::Action::UpdateNow);
+      ui::toast("Starting the router update...");
+    } else {
+      g_st.updApproved = g_st.updVersion;  // this version only
+      ui::toast("Approved: the router updates tonight at 03:00.");
+    }
+    settings::changed();
+    ui::rebuild();
+  };
+  cb.updateCancel = [] {
+    g_st.updApproved.clear();
+    settings::changed();
+    ui::toast("Update cancelled. The screen will ask again.");
+    ui::rebuild();
   };
   cb.settingsChanged = [] {
     if (g_st.soundLevel != g_prevSound) {  // let them hear the new level
