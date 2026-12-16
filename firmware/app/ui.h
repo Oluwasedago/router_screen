@@ -76,7 +76,16 @@ struct State {
   int guestCount = -1;  // -1 not known
   bool guestKnown = false;  // guest network state read from the router
   std::string lastReboot;
-  std::string rebootPin;  // also guards blocking a device
+  std::string rebootPin;  // also guards blocking a device and approving router updates
+
+  // Router firmware update (Actions page). The router only reports updates when
+  // its auto-update mode is "notify"; the owner approves one on the screen.
+  bool updKnown = false;      // read from the router since start
+  bool updAvailable = false;
+  std::string updVersion;     // as the router names it, e.g. "279.08.52"
+  std::string updMode;        // router auto-update mode: "notify", "important" or "all"
+  std::string updApproved;    // version approved for tonight (saved in NVS); empty = none
+  bool updRunning = false;    // install sent, router not back yet
   std::string screenIp;   // this screen's address (it can't block itself)  // from secrets.h; empty = reboot from the screen is disabled
 
   // Settings (defaults from the simulator)
@@ -128,6 +137,8 @@ struct Callbacks {
   void (*settingsChanged)() = nullptr;  // a setting in State changed
   void (*clearLog)() = nullptr;
   void (*blockDevice)(const char* ip, bool block) = nullptr;
+  void (*updateApprove)(bool now) = nullptr;  // after the PIN: tonight at 03:00, or now
+  void (*updateCancel)() = nullptr;
 };
 
 enum class Power { Active, Saver, Off };

@@ -28,6 +28,8 @@ enum class EventType : uint8_t {
   WanReconnect = 10,     // the internet connection restarted without a seen outage (instant)
   HeavyLoss = 11,        // 10 % or more of internet echoes lost over 5 min
   TouchRecovered = 12,   // touch stopped answering and the screen brought it back; detail 1 = bus, 2 = chip (instant)
+  ApLeft = 13,           // the screen left an access point that did not reach the router; detail = strikes (instant)
+  RouterUpdate = 14,     // router firmware update started from the screen (approved by the owner) (instant)
   Count                  // keep last
 };
 constexpr int kEventTypes = static_cast<int>(EventType::Count);

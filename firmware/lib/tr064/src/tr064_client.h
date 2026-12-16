@@ -53,6 +53,19 @@ struct HostEntry {
 };
 
 // A station on one Wi-Fi network (WLANConfiguration GetGenericAssociatedDeviceInfo).
+// Router firmware update state (UserInterface:1, FRITZ!OS 8.51 on a 5690 Pro,
+// read 2026-12-16). autoMode: "all" = installs by itself (factory setting
+// there), "important" = installs important ones, "notify" = only reports.
+// X_AVM-DE_SetConfig accepted exactly these three there; "check" and "off"
+// were refused with fault 402 (tried 2026-12-16).
+struct UpdateInfo {
+  bool available = false;  // NewUpgradeAvailable
+  std::string version;     // NewX_AVM-DE_Version, the new version, may be empty
+  std::string state;       // NewX_AVM-DE_UpdateState, e.g. "Stopped"
+  std::string autoMode;    // NewX_AVM-DE_AutoUpdateMode
+  std::string current;     // NewX_AVM-DE_CurrentFwVersion
+};
+
 struct WlanStation {
   std::string macAddress, ipAddress;
   int signal = 0;      // X_AVM-DE_SignalStrength, 0..100 (FRITZ!OS 8.03)
@@ -117,6 +130,11 @@ class Client {
   Result setWanBlocked(const std::string& ip, bool block);
   Result reconnect();  // ForceTermination on the remembered WAN connection service
   Result reboot();     // DeviceConfig Reboot (needs its own user right)
+  // Router firmware updates (UserInterface:1). getUpdateInfo makes two calls.
+  Result getUpdateInfo(UpdateInfo& out);
+  Result checkForUpdate();  // ask the router to look for a new version now
+  Result startUpdate();     // install the available version; the router restarts
+  Result setAutoUpdateMode(const std::string& mode);
 
   int lastFaultCode() const { return faultCode_; }
   const std::string& lastFaultText() const { return faultText_; }
@@ -133,6 +151,7 @@ class Client {
   static const char* const kWanCommon;
   static const char* const kHosts;
   static const char* const kHostFilter;
+  static const char* const kUserIf;
   static std::string wlanService(int n);
 
  private:

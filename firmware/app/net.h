@@ -69,12 +69,26 @@ struct Snapshot {
 
   bool rebooting = false;  // reboot sent, router not back yet
   uint32_t rebootSentMs = 0;
+  uint32_t rebootHoldMs = 240000;  // how long "rebooting" may last (longer for a firmware update)
+  bool updating = false;           // the reboot is a router firmware update sent from the screen
+
+  // Router firmware update (read every 6 h; the router is asked to look once a day).
+  bool updKnown = false;
+  tr064::UpdateInfo upd;
+  uint32_t updAtMs = 0;
+
+  // Access points left because they did not reach the router (model::ApHop).
+  uint32_t apHops = 0;
+  int apStrikes = 0;            // times in a row the last one failed
+  uint32_t apAvoidMin = 0;      // how long it is avoided, minutes
 
   uint32_t toastVersion = 0;  // result of the last user action
   std::string toast;
 };
 
-enum class Action { Reconnect, Reboot, GuestToggle, GuestNewPassword, Refresh, Block, Unblock };  // Block/Unblock: arg = IPv4
+// Block/Unblock: arg = IPv4. UpdateMode: arg = "notify" (only report) or "all".
+enum class Action { Reconnect, Reboot, GuestToggle, GuestNewPassword, Refresh, Block, Unblock,
+                    UpdateRead, UpdateNow, UpdateMode };
 
 // Run the internet checks now (Diagnose "check again").
 // What the screen has sent since it started (owner question 2026-12-16: is

@@ -27,6 +27,8 @@ constexpr Note kTest[] = {{523, 220, 30}, {659, 220, 30}, {784, 380, 30}};
 constexpr Note kAlert[] = {{880, 260, 34}, {659, 420, 34}};
 constexpr Note kRecovered[] = {{659, 200, 18}, {880, 360, 18}};
 constexpr Note kReminder[] = {{659, 300, 22}};
+// Router update waiting for approval (owner 2026-12-16: hourly, a different sound): "ding-dong, ding-dong".
+constexpr Note kUpdate[] = {{988, 180, 26}, {784, 300, 26}, {988, 180, 26}, {784, 420, 26}};
 
 // Loudness per level (Settings): x note amplitude. Medium is 1.4x the first test, which the user found a little quiet.
 constexpr float kLevelGain[4] = {0.0f, 0.75f, 1.4f, 2.2f};
@@ -130,6 +132,7 @@ void play(Chime c) {
     case Chime::Alert: *job = {kAlert, 2, 1}; break;
     case Chime::Recovered: *job = {kRecovered, 2, 1}; break;
     case Chime::Reminder: *job = {kReminder, 1, 1}; break;
+    case Chime::Update: *job = {kUpdate, 4, 1}; break;
   }
   job->gain = kLevelGain[g_level];
   g_playing = true;
@@ -163,6 +166,7 @@ const char* name(Chime c) {
     case Chime::Alert: return "alert";
     case Chime::Recovered: return "recovered";
     case Chime::Reminder: return "reminder";
+    case Chime::Update: return "update";
   }
   return "?";
 }

@@ -187,6 +187,24 @@ class Scenarios(MockTestCase):
         self.assertLess(rx, 100_000_000)  # counters restarted from zero
 
 
+    def test_router_update(self):
+        v = self.soap("UserInterface:1", "GetInfo")
+        self.assertEqual(v["NewUpgradeAvailable"], "0")
+        self.assertEqual(self.soap("UserInterface:1", "X_AVM-DE_GetInfo")["NewX_AVM-DE_AutoUpdateMode"], "all")
+        self.soap("UserInterface:1", "X_AVM-DE_SetConfig", [("NewX_AVM-DE_AutoUpdateMode", "notify")])
+        self.assertEqual(self.soap("UserInterface:1", "X_AVM-DE_GetInfo")["NewX_AVM-DE_AutoUpdateMode"], "notify")
+        with self.router.lock:
+            self.router.update_version = "279.08.60"
+        v = self.soap("UserInterface:1", "GetInfo")
+        self.assertEqual((v["NewUpgradeAvailable"], v["NewX_AVM-DE_Version"]), ("1", "279.08.60"))
+        self.soap("UserInterface:1", "X_AVM-DE_DoUpdate")
+        time.sleep(0.7)
+        with self.assertRaises(Exception):  # restarting
+            self.soap("DeviceInfo:1", "GetInfo", timeout=1)
+        time.sleep(1.0)
+        self.assertEqual(self.soap("UserInterface:1", "X_AVM-DE_GetInfo")["NewX_AVM-DE_CurrentFwVersion"], "279.08.60")
+
+
 class IpMode(MockTestCase):
     router_kwargs = dict(wan_mode="ip")
 

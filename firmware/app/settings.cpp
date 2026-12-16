@@ -28,6 +28,7 @@ void load(ui::State& s) {
   s.planDn = p.getInt("plandn", s.planDn);
   s.planUp = p.getInt("planup", s.planUp);
   s.saverAfterS = p.getInt("saver", s.saverAfterS);
+  s.updApproved = p.getString("updappr", "").c_str();
   if (s.soundLevel < 0 || s.soundLevel > 3) s.soundLevel = 2;
   if (s.brightness < 10) s.brightness = 10;  // older saves allowed 5 %
   p.end();
@@ -55,6 +56,7 @@ void saveIfDue(const ui::State& s, uint32_t nowMs) {
   p.putInt("plandn", s.planDn);
   p.putInt("planup", s.planUp);
   p.putInt("saver", s.saverAfterS);
+  p.putString("updappr", s.updApproved.c_str());
   p.end();
   Serial.println("settings saved");
 }

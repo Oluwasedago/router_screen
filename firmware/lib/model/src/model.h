@@ -3,6 +3,7 @@
 // Rules follow docs/ui-spec.md, docs/architecture.md and the simulator.
 #pragma once
 #include <cstdint>
+#include <string>
 
 namespace model {
 
@@ -183,24 +184,76 @@ ScreenLink screenLink(bool wifiUp, int rssi, int lastRssi);
 // ---- Leaving an access point that leads nowhere -----------------------------
 
 // A repeater can keep a strong link to the screen while its own link to the
-// router is broken (seen 2026-12-13: -47 dBm to the repeater, router silent).
-// Signal alone never shows that. Rule: the router silent for kSilentMs on a
-// good link (not weak, no reboot running) -> join another access point and
-// avoid this one for kAvoidMs. At most one hop per kHopEveryMs, so a router
-// that is really off does not make the screen bounce.
+// router is broken (seen 2026-12-13: -47 dBm to the repeater, router silent)
+// or only passes a little traffic (seen 2026-12-16: -53 dBm, 32 of 38 router
+// calls failed, 80 % of pings lost). Signal alone never shows that.
+// Rule: on a good link (not weak, no reboot, no login refusal), if over the
+// last kWindowMs at least kMinSamples router calls were made and at least
+// kBadPct % failed (silent counts too), join another access point. Avoid the
+// bad one for kAvoidMs, doubling each time the same one fails again within
+// kStrikeMemoryMs of its last ban ending (up to kMaxAvoidMs). At most one hop
+// per kHopEveryMs, so a router that is really off does not make the screen
+// bounce.
 class ApHop {
  public:
-  static constexpr uint32_t kSilentMs = 60000;
+  static constexpr uint32_t kWindowMs = 60000;
+  static constexpr int kMinSamples = 8;
+  static constexpr int kBadPct = 60;
   static constexpr uint32_t kHopEveryMs = 300000;
-  static constexpr uint32_t kAvoidMs = 600000;
-  // Call once per poll. silentOnGoodLink: Wi-Fi up, signal not weak, router
-  // not answering (no login refusal), no reboot running. True: hop now.
-  bool update(bool silentOnGoodLink, uint32_t nowMs);
+  static constexpr uint32_t kAvoidMs = 600000;          // 10 min first time
+  static constexpr uint32_t kMaxAvoidMs = 8 * 3600000u;  // 8 h
+  static constexpr uint32_t kStrikeMemoryMs = 6 * 3600000u;
+  enum class Sample { Ok, Fail, Skip };  // Skip: weak link, reboot or login refused
+  // Call once per router call. True: hop now (then call avoidMs()).
+  bool update(Sample s, uint32_t nowMs);
+  // After a hop: how long to avoid access point `apId` (e.g. a hash of its BSSID).
+  uint32_t avoidMs(uint64_t apId, uint32_t nowMs);
+  int strikes() const { return strikes_; }
 
  private:
-  uint32_t silentSince_ = 0;
+  static constexpr int kRing = 48;
+  uint32_t at_[kRing] = {};
+  bool fail_[kRing] = {};
+  int n_ = 0, head_ = 0;
   uint32_t lastHop_ = 0;
   bool hopped_ = false;
+  uint64_t badId_ = 0;
+  uint32_t banEnd_ = 0;
+  int strikes_ = 0;
+};
+
+// ---- Router update approved on the screen ------------------------------------
+// Owner 2026-12-16: the router only reports new firmware (auto-update mode
+// "notify"); the screen asks, and installs an approved version at night,
+// kUpdateHour:00 to kUpdateHour:29 local time. Approval is for one version: if
+// the router offers another one, or none any more (installed some other way),
+// the approval is dropped and the owner is asked again.
+constexpr int kUpdateHour = 3;
+struct UpdateGate {
+  bool approved = false;
+  std::string approvedVersion;  // the version on screen when approved
+  bool infoKnown = false;       // update info read from the router since boot
+  bool available = false;
+  std::string version;
+  bool timeKnown = false;
+  int hour = 0, minute = 0;     // local time
+  bool routerOk = false;        // reachable and no reboot running
+  bool sentRecently = false;    // an install was sent in the last 2 h
+};
+enum class UpdateStep { Wait, Install, Drop };
+UpdateStep updateStep(const UpdateGate& g);
+
+// While an update waits for approval: a chime at once, then every hour
+// (owner 2026-12-16), never when it may not sound (sound off, quiet hours);
+// it then sounds at the first moment it may. Stops when approved or cancelled.
+class UpdateChime {
+ public:
+  static constexpr uint32_t kEveryMs = 3600000;
+  bool step(bool waiting, bool maySound, uint32_t nowMs);
+
+ private:
+  bool had_ = false;
+  uint32_t last_ = 0;
 };
 
 // ---- Outage conditions (what the outage log tracks) -------------------------
