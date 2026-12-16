@@ -1,5 +1,7 @@
 # router_screen: project guide for Claude Code
 
+**At the start of every session, read `docs/NEXT-SESSION.md` first.** It lists the open tasks and findings the owner wants handled next (touch hangs, start-up page branding, ping load, VPN status). Tick items off there and move lasting facts into this file.
+
 A small ESP32-S3 touch screen that shows the real status of a home router. Read this first, then `docs/`.
 
 ## State
