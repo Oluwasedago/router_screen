@@ -49,13 +49,20 @@ std::string home() {
   std::string o;
   o.reserve(16000);
   o += "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-       "<title>Router screen: outages</title><style>"
-       "body{font:15px/1.45 system-ui,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#222}"
+       // "only light": tablets in dark mode otherwise darken the page themselves.
+       "<meta name='color-scheme' content='only light'><title>Router screen: outages</title><style>"
+       ":root{color-scheme:only light;background:#fff}"
+       "body{font:15px/1.45 system-ui,sans-serif;max-width:820px;margin:0 auto 24px;padding:0 16px;color:#222}"
+       "#back{position:sticky;top:0;padding:12px 0;background:#fff}#back[hidden]{display:none}"
+       "#back button{min-height:48px;padding:0 22px;border:0;border-radius:12px;background:#111827;color:#fff;font:600 16px system-ui,sans-serif}"
        "h1{font-size:22px}h2{font-size:17px;margin-top:28px}table{border-collapse:collapse;width:100%}"
        "td,th{text-align:left;padding:4px 8px;border-bottom:1px solid #eee}th{font-weight:600;color:#555}"
        "td.n{text-align:right;font-variant-numeric:tabular-nums}svg text{font-size:12px;text-anchor:middle;fill:#222}"
        "svg text.m{fill:#777}.note{color:#666;font-size:13px}a{color:#5b3fc4}"
-       "</style></head><body><h1>Router screen: internet outages</h1>";
+       "</style></head><body><div id='back' hidden><button onclick='history.back()'>&larr; Back to dashboard</button></div>"
+       // Only when a page (the family dashboard) led here: then there is something to go back to.
+       "<script>document.getElementById('back').hidden=history.length<2</script>"
+       "<h1>Router screen: internet outages</h1>";
 
   const auto drops = dsllog::drops();
   const uint32_t now = dsllog::nowLocal();

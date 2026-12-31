@@ -112,18 +112,17 @@ void onDone() {
   ESP.restart();
 }
 
-// Read-only diagnostics for the PC (2026-12-16: look into the outage log
-// without a USB cable). Same login as updates; no device names, addresses of
-// other devices or passwords in any of them.
-void sendText(const std::string& body, const char* type = "text/plain; charset=utf-8") {
-  if (!g_srv->authenticate(kUser, OTA_PASSWORD)) return g_srv->requestAuthentication(DIGEST_AUTH);
-  g_srv->send(200, type, body.c_str());
-}
+constexpr const char* kPlain = "text/plain; charset=utf-8";
 
-// Ask for the login first, then build the page (it can be 10+ KB).
-void sendPage(std::string (*make)(), const char* type) {
+// The outages page and all its downloads: open to anyone on the home network,
+// no login (owner decision 2026-12-31, history included). Never add device
+// names, addresses, passwords or anything that changes the screen here.
+void sendOpen(const std::string& body, const char* type) { g_srv->send(200, type, body.c_str()); }
+
+// Everything else needs the update login. Log in first, then build the text.
+void sendLocked(std::string (*make)()) {
   if (!g_srv->authenticate(kUser, OTA_PASSWORD)) return g_srv->requestAuthentication(DIGEST_AUTH);
-  g_srv->send(200, type, make().c_str());
+  g_srv->send(200, kPlain, make().c_str());
 }
 
 }  // namespace
@@ -135,13 +134,15 @@ void loop(uint32_t) {
     const char* hdrs[] = {"Content-Type"};
     g_srv->collectHeaders(hdrs, 1);
     g_srv->on("/update", HTTP_POST, onDone, onChunk);
-    g_srv->on("/", HTTP_GET, [] { sendPage(webpage::home, "text/html; charset=utf-8"); });
-    g_srv->on("/dsl.csv", HTTP_GET, [] { sendPage(dsllog::csv, "text/csv; charset=utf-8"); });
-    g_srv->on("/log", HTTP_GET, [] { sendText(status::logText()); });
-    g_srv->on("/diag", HTTP_GET, [] { sendText(std::string("firmware " FW_VERSION "\n") + touchguard::text() + status::loadText()); });
+    g_srv->on("/", HTTP_GET, [] { sendOpen(webpage::home(), "text/html; charset=utf-8"); });
+    g_srv->on("/dsl.csv", HTTP_GET, [] { sendOpen(dsllog::csv(), "text/csv; charset=utf-8"); });
+    g_srv->on("/log", HTTP_GET, [] { sendOpen(status::logText(), kPlain); });
+    g_srv->on("/diag", HTTP_GET, [] {
+      sendLocked([] { return std::string("firmware " FW_VERSION "\n") + touchguard::text() + status::loadText(); });
+    });
     g_srv->on("/hist", HTTP_GET, [] {
       const int r = g_srv->arg("r") == "2" ? 2 : 1;
-      sendText(histstore::csv(r, static_cast<uint32_t>(time(nullptr))));
+      sendOpen(histstore::csv(r, static_cast<uint32_t>(time(nullptr))), kPlain);
     });
     g_srv->onNotFound([] { g_srv->send(404, "text/plain", "not here\n"); });
     g_srv->begin();
