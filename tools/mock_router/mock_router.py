@@ -48,6 +48,16 @@ WRAP = 2 ** 32
 GUEST_WLAN = 4  # WLANConfiguration instance of the guest network (FRITZ!Box 5690 Pro)
 
 # Line rates in bit/s, matching the simulator's BASE table (Mbit/s).
+# Router event log in GetInfo (NewDeviceLog), newest first, FRITZ!OS 8.55 wording
+# (5690 Pro, 2026-12-31) with documentation addresses: one complete DSL drop.
+DEVICE_LOG = "\n".join([
+    "27.12.26 03:01:31 Internet connection established successfully. IP address: 203.0.113.7",
+    "27.12.26 03:01:22 DSL is available (DSL synchronized with 116800/36999 kbit/s).",
+    "27.12.26 03:00:22 DSL synchronization starting (training).",
+    "27.12.26 03:00:05 DSL not responding (no DSL synchronization).",
+    "26.12.26 18:00:00 Login to the FRITZ!Box user interface from IP address 192.0.2.10.",
+])
+
 LINES = {
     "dsl": (87_000_000, 37_000_000, "DSL"),
     "fibre500": (500_000_000, 250_000_000, "PON"),
@@ -214,7 +224,7 @@ class Router:
                     ("NewSerialNumber", "000000000000"), ("NewSoftwareVersion", "0.0.1-mock"),
                     ("NewHardwareVersion", "mock-1"), ("NewSpecVersion", "1.0"),
                     ("NewProvisioningCode", ""), ("NewUpTime", int(now - self.boot_time)),
-                    ("NewDeviceLog", "")]
+                    ("NewDeviceLog", DEVICE_LOG)]
 
         if service in ("WANPPPConnection:1", "WANIPConnection:1"):
             active = service == ("WANPPPConnection:1" if self.wan_mode == "ppp" else "WANIPConnection:1")

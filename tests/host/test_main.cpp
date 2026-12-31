@@ -22,6 +22,7 @@
 #include "touch_watch.h"
 #include "tr064_counting.h"
 #include "outage_log.h"
+#include "dsl_log.h"
 #include "socket_transport.h"
 #include "tr064_client.h"
 #include "tr064_digest.h"
@@ -565,6 +566,71 @@ static void testUpdateChime() {
   CHECK(c.step(true, true, 2000 + 2 * h + 20));  // a new update: at once again
 }
 
+// Router log lines as a FRITZ!Box 5690 Pro (FRITZ!OS 8.55) gave them on
+// 2026-12-31, newest first; addresses replaced by documentation values.
+static const char* const kRouterLog =
+    "31.12.26 11:24:30 Internet connection established successfully. IP address: 203.0.113.7\n"
+    "31.12.26 11:24:21 DSL is available (DSL synchronized with 116800/36999 kbit/s).\n"
+    "31.12.26 11:23:24 DSL synchronization starting (training).\n"
+    "31.12.26 11:23:05 Internet connection cleared.\n"
+    "31.12.26 11:23:04 DSL not responding (no DSL synchronization).\n"
+    "27.12.26 03:01:22 DSL is available (DSL synchronized with 116800/36999 kbit/s).\n"
+    "27.12.26 03:00:22 DSL synchronization starting (training).\n"
+    "27.12.26 03:00:05 DSL not responding (no DSL synchronization).\n"
+    "22.12.26 13:37:47 DSL is available (DSL synchronized with 116800/36999 kbit/s).\n"
+    "22.12.26 13:37:10 PPPoE error: Timeout. \n"
+    "22.12.26 13:36:51 DSL synchronization starting (training).\n"
+    "22.12.26 13:36:39 DSL not responding (no DSL synchronization).\n"
+    "22.12.26 13:36:25 DSL is available (DSL synchronized with 87249/31886 kbit/s).\n"
+    "22.12.26 13:35:26 DSL synchronization starting (training).\n"
+    "22.12.26 13:35:09 DSL not responding (no DSL synchronization).\n"
+    "21.12.26 11:17:20 DSL is available (DSL synchronized with 116800/36999 kbit/s).\n"  // after a router start
+    "01.01.70 00:00:12 DSL not responding (no DSL synchronization).\n";                  // clock not set yet
+
+static void testDslLog() {
+  using model::DslDrop;
+  CHECK(model::localText(model::localSeconds(2026, 12, 31, 11, 23, 4)) == "2026-12-31 11:23:04");
+  CHECK(model::localText(model::localSeconds(2028, 2, 29, 0, 0, 0)) == "2028-02-29 00:00:00");
+  CHECK(model::localSeconds(2000, 1, 1, 0, 0, 1) == 1);
+
+  std::vector<DslDrop> d = model::parseDslDrops(kRouterLog);
+  CHECK(d.size() == 4);
+  if (d.size() == 4) {
+    CHECK(model::localText(d[0].at) == "2026-12-22 13:35:09");
+    CHECK(d[0].lostS == 76 && d[0].downKbps == 87249 && d[0].upKbps == 31886);
+    CHECK(model::localText(d[1].at) == "2026-12-22 13:36:39" && d[1].lostS == 68);
+    CHECK(model::localText(d[2].at) == "2026-12-27 03:00:05" && d[2].lostS == 77);
+    CHECK(d[3].lostS == 77 && d[3].downKbps == 116800 && d[3].upKbps == 36999);
+  }
+  // German wording and Windows line ends
+  d = model::parseDslDrops("05.01.27 03:02:00 DSL ist verf\xc3\xbc" "gbar (DSL-Synchronisierung besteht mit 116800/36999 kbit/s).\r\n"
+                           "05.01.27 03:00:30 DSL antwortet nicht (Keine DSL-Synchronisation vorhanden).\r\n");
+  CHECK(d.size() == 1 && d[0].lostS == 90 && d[0].downKbps == 116800);
+  // Still down: not a drop yet
+  CHECK(model::parseDslDrops("05.01.27 03:00:30 DSL not responding (no DSL synchronization).\n").empty());
+
+  model::DslLog log;
+  CHECK(log.merge(model::parseDslDrops(kRouterLog)) == 4);
+  CHECK(log.merge(model::parseDslDrops(kRouterLog)) == 0);  // read again: nothing new
+  // After a router restart its log starts empty and only new drops come back
+  CHECK(log.merge(model::parseDslDrops("02.01.27 10:00:50 DSL is available (DSL synchronized with 116800/36999 kbit/s).\n"
+                                       "02.01.27 10:00:00 DSL not responding (no DSL synchronization).\n")) == 1);
+  CHECK(log.oldestFirst().size() == 5);
+  std::vector<DslDrop> many;
+  for (int i = 0; i < 200; ++i) many.push_back({model::localSeconds(2027, 3, 1, 0, 0, 0) + i * 60u, 80, 0, 0});
+  log.merge(many);
+  CHECK(static_cast<int>(log.oldestFirst().size()) == model::DslLog::kMax);
+  CHECK(log.oldestFirst().back().at == many.back().at);
+
+  model::DslLog l2;
+  l2.load(model::parseDslDrops(kRouterLog));
+  const auto h = model::dropsByHour(l2.oldestFirst(), model::localSeconds(2026, 12, 1, 0, 0, 0));
+  CHECK(h[3] == 1 && h[13] == 2 && h[11] == 1 && h[0] == 0);
+  CHECK(model::busiestHour(h) == 13);
+  CHECK(model::dropsByHour(l2.oldestFirst(), model::localSeconds(2026, 12, 30, 0, 0, 0))[13] == 0);
+  CHECK(model::busiestHour(std::array<int, 24>{}) == -1);
+}
+
 static void testOutageLog() {
   using model::EventType;
   using model::OutageLog;
@@ -755,6 +821,11 @@ static void testAgainstMock(const std::string& host, int port) {
   CHECK_RESULT(c.getUpdateInfo(up), Result::Ok);
   CHECK(up.autoMode == "notify");
   CHECK_RESULT(c.checkForUpdate(), Result::Ok);
+
+  // Router event log (in GetInfo): the mock lists one complete DSL drop.
+  std::string devLog;
+  CHECK_RESULT(c.getDeviceInfo(di, &devLog), Result::Ok);
+  CHECK(model::parseDslDrops(devLog).size() == 1);
 
   // Reboot: reply, then away, then back with uptime reset.
   sleepMs(1200);
@@ -1170,6 +1241,7 @@ int main(int argc, char** argv) {
   testApHop();
   testUpdateStep();
   testUpdateChime();
+  testDslLog();
   testRatings();
   testPingWindowAndDns();
   testHistory();

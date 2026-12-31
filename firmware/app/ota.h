@@ -6,6 +6,7 @@
 // next restart.
 #pragma once
 #include <cstdint>
+#include <string>
 
 namespace ota {
 
@@ -13,5 +14,8 @@ void loop(uint32_t nowMs);  // starts the listener once Wi-Fi is up, then serves
 void markGood();            // the app runs fine: keep this firmware
 bool good();                // markGood() has run
 const char* note();         // one line for the serial log
+// The screen's web page (outages, DSL drops), e.g. "http://192.168.178.22:8032/";
+// empty while off Wi-Fi or without OTA_PASSWORD (the page shares its login).
+std::string webAddress();
 
 }  // namespace ota

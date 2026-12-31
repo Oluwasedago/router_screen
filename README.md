@@ -56,7 +56,7 @@ cd firmware && pio run -e home && cd ..        # once, downloads LVGL
 python tools/ui_render/build.py --out shots happy:home:home weak:home:weak happy:devices:devices
 ```
 
-Scenes: `happy`, `slow`, `nointernet`, `weak`, `down`, `reboot`, `dns`, `loss`. Pages: `home`, `devices`, `diagnose`, `log`, `history`, `history24h`, `history7d`, `actions`, `guest`, `settings`, `speed`, `router`, `screen`, `saver`, `start`, `update`. The browser prototype in `simulator/index.html` still opens in any browser but shows the original design.
+Scenes: `happy`, `slow`, `nointernet`, `weak`, `down`, `reboot`, `dns`, `loss`. Pages: `home`, `devices`, `diagnose`, `log`, `history`, `history24h`, `history7d`, `historydrops`, `actions`, `guest`, `settings`, `speed`, `router`, `screen`, `saver`, `start`, `update`. The browser prototype in `simulator/index.html` still opens in any browser but shows the original design.
 
 ## Set it up for your own network
 

@@ -119,12 +119,20 @@ struct State {
   std::vector<LogRow> logRows;  // newest first
   // History (Diagnose > History): time slots of each range, oldest first
   // (model::History::series), and a one-line summary per range.
-  int histRange = 0;  // 0 = 30 min, 1 = 24 h, 2 = 7 days
+  int histRange = 0;  // 0 = 30 min, 1 = 24 h, 2 = 7 days, 3 = DSL drops by hour
   const model::HistPoint* hist[3] = {};  // owned by the caller (PSRAM on the board)
   int histN[3] = {};
   std::string histSummary[3];
   std::string logSummary;       // e.g. "Last 24 h: 2 drops, 3 min without internet"
+  // History > Drops: DSL sync losses from the router's own log (dsllog),
+  // per hour of day over the last kDslDays days.
+  int dslByHour[24] = {};
+  std::string dslSummary;
+  std::string dslWeb;  // where the full list is, e.g. "http://192.168.178.22:8032/"; empty = off
+  uint32_t dslVersion = 0;
 };
+
+constexpr int kDslDays = 30;
 
 struct Callbacks {
   void (*setBacklight)(int percent) = nullptr;

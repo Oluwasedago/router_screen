@@ -675,10 +675,10 @@ void buildTop(lv_obj_t* scr) {
     lv_obj_t* sp = plain(top);
     lv_obj_set_height(sp, 1);
     lv_obj_set_flex_grow(sp, 1);
-    static const char* const kTabs[3] = {"30 min", "24 h", "7 days"};
-    for (int i = 0; i < 3; ++i) {
+    static const char* const kTabs[4] = {"30 min", "24 h", "7 days", "Drops"};
+    for (int i = 0; i < 4; ++i) {
       const bool on = S.st->histRange == i;
-      lv_obj_t* t = pill(top, 64, 26, on ? P.pur : P.s1, on ? P.onpur : P.pur, kTabs[i], &inter_12);
+      lv_obj_t* t = pill(top, 58, 26, on ? P.pur : P.s1, on ? P.onpur : P.pur, kTabs[i], &inter_12);
       if (!on) {
         lv_obj_set_style_border_color(t, P.line, 0);
         lv_obj_set_style_border_width(t, 1, 0);
@@ -1218,7 +1218,65 @@ lv_obj_t* histChart(lv_obj_t* scr, int y, int h, const char* title, const char* 
   return ch;
 }
 
+// History > Drops: DSL sync losses from the router's own log by hour of day
+// (owner request 2026-12-31: make a pattern such as "always around 03:00"
+// visible at a glance).
+void buildDrops(lv_obj_t* scr) {
+  const State& st = *S.st;
+  int top = 0, total = 0;
+  for (int v : st.dslByHour) {
+    top = std::max(top, v);
+    total += v;
+  }
+  const int yTop = std::max(2, top + (top + 3) / 4);
+  constexpr int kCardH = 196;
+  char t[48];
+  lv_obj_t* c = card(scr, kBodyX, kTop + 2, kBodyW, kCardH, 10);
+  snprintf(t, sizeof t, "DSL DROPS BY HOUR, LAST %d DAYS", kDslDays);
+  labelAt(c, &inter_12, P.mut, t, 10, 4);
+  snprintf(t, sizeof t, "%d in all", total);
+  lv_obj_t* m = label(c, &inter_12, P.mut, t);
+  lv_obj_align(m, LV_ALIGN_TOP_RIGHT, -10, 4);
+
+  // 24 bars drawn as boxes (simple, and each can be coloured)
+  const int cx = 10, cy = 24, cw = kBodyW - 20, ch = kCardH - 24 - 22;
+  lv_obj_t* base = box(c, cx, cy + ch, cw, 1);
+  fill(base, P.line);
+  for (int hr = 0; hr < 24; ++hr) {
+    const int x0 = cx + cw * hr / 24, x1 = cx + cw * (hr + 1) / 24;
+    const int v = st.dslByHour[hr];
+    if (v) {
+      const int bh = std::max(3, ch * v / yTop);
+      lv_obj_t* b = box(c, x0 + 2, cy + ch - bh, std::max(2, x1 - x0 - 4), bh);
+      fill(b, v == top && top >= 2 ? P.bad : P.acc);
+      lv_obj_set_style_radius(b, 3, 0);
+      char n[8];
+      snprintf(n, sizeof n, "%d", v);
+      lv_obj_t* nl = label(c, &inter_12, P.ink, n);
+      lv_obj_update_layout(nl);
+      lv_obj_set_pos(nl, (x0 + x1) / 2 - lv_obj_get_width(nl) / 2, cy + ch - bh - 15);
+    }
+    if (hr % 3 == 0) {
+      char n[8];
+      snprintf(n, sizeof n, "%02d", hr);
+      labelAt(c, &inter_12, P.mut, n, x0 + 1, cy + ch + 4);
+    }
+  }
+
+  lv_obj_t* sm = label(scr, &inter_14, P.ink, st.dslSummary.empty() ? "No DSL drops recorded yet." : st.dslSummary.c_str());
+  lv_obj_set_width(sm, kBodyW - 4);
+  lv_label_set_long_mode(sm, LV_LABEL_LONG_WRAP);
+  lv_obj_set_pos(sm, kBodyX + 2, kTop + 2 + kCardH + 6);
+  std::string foot = "From the router's own log, kept here across router restarts.";
+  if (!st.dslWeb.empty()) foot += " Full list: " + st.dslWeb;
+  lv_obj_t* f = label(scr, &inter_12, P.mut, foot.c_str());
+  lv_obj_set_width(f, kBodyW - 4);
+  lv_label_set_long_mode(f, LV_LABEL_LONG_WRAP);
+  lv_obj_set_pos(f, kBodyX + 2, kTop + 2 + kCardH + 46);
+}
+
 void buildHistory(lv_obj_t* scr) {
+  if (S.st->histRange == 3) return buildDrops(scr);
   const int r = S.st->histRange < 0 || S.st->histRange > 2 ? 0 : S.st->histRange;
   const model::HistPoint* h = S.st->hist[r];
   const int n = h ? S.st->histN[r] : 0;
@@ -2156,8 +2214,8 @@ bool showPage(const char* n) {
   updateScreen(-1, nullptr);
   S.devPage = !strcmp(n, "devices2") ? 1 : 0;  // devices2: the second page of the list (renders)
   if (S.devPage) n = "devices";
-  if (!strncmp(n, "history", 7)) {  // history, history24h, history7d
-    S.st->histRange = !strcmp(n, "history24h") ? 1 : !strcmp(n, "history7d") ? 2 : 0;
+  if (!strncmp(n, "history", 7)) {  // history, history24h, history7d, historydrops
+    S.st->histRange = !strcmp(n, "history24h") ? 1 : !strcmp(n, "history7d") ? 2 : !strcmp(n, "historydrops") ? 3 : 0;
     n = "history";
   }
   S.needRebuild = true;

@@ -21,6 +21,7 @@
 #include "model.h"
 #include "net.h"
 #include "config.h"
+#include "dsllog.h"
 #include "eventlog.h"
 #include "histstore.h"
 #include "ota.h"
@@ -134,6 +135,9 @@ void runCommand(const std::string& c) {
     Serial.print(status::loadText().c_str());
   } else if (c == "logdump") {
     Serial.print(status::logText().c_str());
+  } else if (c == "dsldump") {
+    Serial.print(dsllog::csv().c_str());
+    Serial.printf("%s\nweb: %s\n", dsllog::summary(ui::kDslDays).c_str(), ota::webAddress().c_str());
   } else if (c.rfind("rupd", 0) == 0) {
     // rupd: show; rupd read: ask the router again; rupd ask|auto: router mode "notify" or "all"
     const std::string arg = c.size() > 5 ? c.substr(5) : "";
@@ -312,6 +316,7 @@ void setup() {
   rtc::begin();  // before the log: its first entry gets a real time when the chip has one
   sound::begin();
   evlog::begin();
+  dsllog::begin();
   histstore::begin();
   const char* why = "";
   const model::RestartKind rk = restartKind(esp_reset_reason(), why);

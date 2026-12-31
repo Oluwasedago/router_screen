@@ -10,12 +10,14 @@
 #include <cstdlib>
 
 #include "config.h"
+#include "dsllog.h"
 #include "eventlog.h"
 #include "histstore.h"
 #include "status.h"
 #include "touchguard.h"
 #include "ui.h"
 #include "version.h"
+#include "webpage.h"
 
 // Without this the Arduino core marks every new firmware good before setup().
 extern "C" bool verifyRollbackLater() { return true; }
@@ -113,9 +115,15 @@ void onDone() {
 // Read-only diagnostics for the PC (2026-12-16: look into the outage log
 // without a USB cable). Same login as updates; no device names, addresses of
 // other devices or passwords in any of them.
-void sendText(const std::string& body) {
+void sendText(const std::string& body, const char* type = "text/plain; charset=utf-8") {
   if (!g_srv->authenticate(kUser, OTA_PASSWORD)) return g_srv->requestAuthentication(DIGEST_AUTH);
-  g_srv->send(200, "text/plain; charset=utf-8", body.c_str());
+  g_srv->send(200, type, body.c_str());
+}
+
+// Ask for the login first, then build the page (it can be 10+ KB).
+void sendPage(std::string (*make)(), const char* type) {
+  if (!g_srv->authenticate(kUser, OTA_PASSWORD)) return g_srv->requestAuthentication(DIGEST_AUTH);
+  g_srv->send(200, type, make().c_str());
 }
 
 }  // namespace
@@ -127,6 +135,8 @@ void loop(uint32_t) {
     const char* hdrs[] = {"Content-Type"};
     g_srv->collectHeaders(hdrs, 1);
     g_srv->on("/update", HTTP_POST, onDone, onChunk);
+    g_srv->on("/", HTTP_GET, [] { sendPage(webpage::home, "text/html; charset=utf-8"); });
+    g_srv->on("/dsl.csv", HTTP_GET, [] { sendPage(dsllog::csv, "text/csv; charset=utf-8"); });
     g_srv->on("/log", HTTP_GET, [] { sendText(status::logText()); });
     g_srv->on("/diag", HTTP_GET, [] { sendText(std::string("firmware " FW_VERSION "\n") + touchguard::text() + status::loadText()); });
     g_srv->on("/hist", HTTP_GET, [] {
@@ -152,6 +162,11 @@ void markGood() {
 }
 
 bool good() { return g_marked; }
+
+std::string webAddress() {
+  if (!*OTA_PASSWORD || !WiFi.isConnected()) return "";
+  return "http://" + std::string(WiFi.localIP().toString().c_str()) + ":" + std::to_string(kPort) + "/";
+}
 const char* note() { return g_note; }
 
 }  // namespace ota

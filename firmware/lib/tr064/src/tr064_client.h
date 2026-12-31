@@ -94,7 +94,10 @@ class Client {
   // Generic SOAP call. `serviceType` is the full URN.
   Result call(const std::string& serviceType, const std::string& action, const Args& in, Args& out);
 
-  Result getDeviceInfo(DeviceInfo& out);
+  // log (optional): the router's event log, newest line first. A FRITZ!Box
+  // sends it in every GetInfo reply (5690 Pro, 2026-12-31: 13.6 KB for 10
+  // days), so GetInfo is a heavy call; it is wiped at every router restart.
+  Result getDeviceInfo(DeviceInfo& out, std::string* log = nullptr);
   // A FRITZ!Box lists both WANPPPConnection and WANIPConnection; which one
   // carries the real state depends on the line (PPPoE on most DSL). Tries PPP
   // first, then IP, prefers the one that says Connected and remembers it for
