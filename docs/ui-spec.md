@@ -39,4 +39,4 @@ Power model: core 0.50 / 0.32 / 0.22 W + backlight up to 0.45 W. Replace with me
 
 ## Web page (v0.7)
 
-`http://<screen IP>:8032/`, same login as firmware updates (user `screen`, `OTA_PASSWORD` from secrets.h). Shows the DSL drop summary, the drops-by-hour chart, every DSL drop from the router's log (time, seconds without DSL, sync rate afterwards) and the screen's outage log. Downloads: `/dsl.csv`, `/log`, `/hist?r=1` (24 h), `/hist?r=2` (7 days). Outage times only: no device names, no addresses of other devices, no passwords. Serial: `dsldump`.
+`http://<screen IP>:8032/`, open to anyone on the home network, no login (owner decision, v0.7.1). Shows the DSL drop summary, the drops-by-hour chart, every DSL drop from the router's log (time, seconds without DSL, sync rate afterwards) and the screen's outage log. Downloads: `/dsl.csv`, `/log`, `/hist?r=1` (24 h), `/hist?r=2` (7 days, both with traffic speeds). Only `/diag` and `/update` need the update login (user `screen`, `OTA_PASSWORD` from secrets.h). The open pages hold: no device names, no addresses of other devices, no passwords. Serial: `dsldump`.

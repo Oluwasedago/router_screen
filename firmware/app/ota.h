@@ -15,7 +15,7 @@ void markGood();            // the app runs fine: keep this firmware
 bool good();                // markGood() has run
 const char* note();         // one line for the serial log
 // The screen's web page (outages, DSL drops), e.g. "http://192.168.178.22:8032/";
-// empty while off Wi-Fi or without OTA_PASSWORD (the page shares its login).
+// empty while off Wi-Fi or without OTA_PASSWORD (no password = no web server at all).
 std::string webAddress();
 
 }  // namespace ota
