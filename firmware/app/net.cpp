@@ -1,4 +1,5 @@
 #include "net.h"
+#include "dsllog.h"
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -26,6 +27,7 @@ constexpr const char* kTz = "CET-1CEST,M3.5.0,M10.5.0/3";
 constexpr uint32_t kPollMs = 2000;
 constexpr uint32_t kChecksEveryMs = 10000, kBlocksEveryMs = 120000;
 constexpr uint32_t kUpdEveryMs = 6 * 3600000u, kUpdCheckEveryMs = 24 * 3600000u;
+constexpr uint32_t kInfoEveryMs = 30000;  // GetInfo (with the router's event log)
 constexpr uint32_t kLinkEveryMs = 30000, kHostsEveryMs = 30000, kWlanEveryMs = 15000, kGuestPwEveryMs = 60000;
 
 struct Req {
@@ -503,18 +505,44 @@ void pollTask(void*) {
 
     bool counted = false;
     tr064::Client& c = *g_client;
-    tr064::DeviceInfo info;
-    tr064::Result r = c.getDeviceInfo(info);
+    // GetInfo carries the router's whole event log (13.6 KB on 2026-12-31), so
+    // it is read every 30 s (uptime, restarts, DSL drops for dsllog); the 2 s
+    // "is the router there" check is the small WAN status call instead.
+    bool rebootingNow = false;
+    xSemaphoreTake(g_mu, portMAX_DELAY);
+    rebootingNow = g_snap.rebooting;
+    xSemaphoreGive(g_mu);
+    static tr064::DeviceInfo lastInfo;
+    static uint32_t lastInfoMs = 0;
+    const bool infoDue = !lastInfoMs || millis() - lastInfoMs >= kInfoEveryMs || rebootingNow;
+    tr064::DeviceInfo info = lastInfo;
+    tr064::WanStatus wan;
+    bool haveWanNow = false;
+    tr064::Result r = tr064::Result::Unreachable;
+    bool askInfo = infoDue;
+    if (!infoDue) {
+      r = c.getWanStatus(wan);
+      haveWanNow = r == tr064::Result::Ok;
+      // No usable WAN service (other routers): GetInfo is the check then.
+      if (r == tr064::Result::Fault || r == tr064::Result::NoService || r == tr064::Result::BadResponse) askInfo = true;
+    }
+    bool infoRead = false;
+    if (askInfo) {
+      std::string log;
+      r = c.getDeviceInfo(info, &log);
+      if (r == tr064::Result::Ok) {
+        infoRead = true;
+        lastInfo = info;
+        lastInfoMs = millis();
+        dsllog::ingest(log);
+      }
+    }
     markResult(r);
     {
       // A repeater can keep a strong link here while its own link to the
       // router is gone: then leave it (model::ApHop) and avoid it for 10 min.
-      bool rebooting = false;
-      xSemaphoreTake(g_mu, portMAX_DELAY);
-      rebooting = g_snap.rebooting;
-      xSemaphoreGive(g_mu);
       using S = model::ApHop::Sample;
-      const S sample = (rebooting || WiFi.RSSI() < model::kWeakDbm || r == tr064::Result::AuthFailed) ? S::Skip
+      const S sample = (rebootingNow || WiFi.RSSI() < model::kWeakDbm || r == tr064::Result::AuthFailed) ? S::Skip
                        : r == tr064::Result::Ok                                                        ? S::Ok
                                                                                                         : S::Fail;
       if (g_hop.update(sample, millis())) {
@@ -544,9 +572,11 @@ void pollTask(void*) {
       g_authWaitMs = 0;
     }
     if (r == tr064::Result::Ok) {
-      const bool reset = !first && info.uptimeSeconds < prevUptime;
-      prevUptime = info.uptimeSeconds;
-      first = false;
+      const bool reset = infoRead && !first && info.uptimeSeconds < prevUptime;
+      if (infoRead) {
+        prevUptime = info.uptimeSeconds;
+        first = false;
+      }
       if (reset) {
         g_rxMeter.reset();
         g_txMeter.reset();
@@ -564,8 +594,7 @@ void pollTask(void*) {
         }
       });
 
-      tr064::WanStatus wan;
-      if (c.getWanStatus(wan) == tr064::Result::Ok)
+      if (haveWanNow || c.getWanStatus(wan) == tr064::Result::Ok)
         edit([&](Snapshot& s) {
           s.wan = wan;
           s.haveWan = true;

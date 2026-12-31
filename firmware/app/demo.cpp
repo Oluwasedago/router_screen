@@ -266,6 +266,12 @@ void fill(ui::State& g_st, int g_demo, uint32_t now, double& g_tgtDn, double& g_
                   {"Fri 11 Dec  23:02:07", "DNS failing", "20 s", false, false},
                   {"Fri 11 Dec  21:15:40", "Reboot sent from screen", "", false, false}};
   g_st.logSummary = "Last 24 h: 1 drop, 6 min 12 s down";
+  // History > Drops (example pattern, not real data)
+  const int byHour[24] = {0, 0, 0, 5, 1, 0, 0, 0, 0, 0, 1, 1, 0, 2, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0};
+  for (int i = 0; i < 24; ++i) g_st.dslByHour[i] = byHour[i];
+  g_st.dslSummary = "13 drops in 30 days, 5 of them 03:00-03:59. Last 30.12. 13:19 (77 s)";
+  g_st.dslWeb = "http://192.168.0.50:8032/";
+  ++g_st.dslVersion;
 }
 
 }  // namespace demo

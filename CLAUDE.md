@@ -65,6 +65,12 @@ Rules:
 - Build size: from this change the local `home` build dropped Matter, BLE and mDNS objects from the framework that the app never calls (image 2.18 MB -> 1.79 MB, static RAM 73 -> 55 KB, free heap about 64 -> 104 KB). Why the linker pulls them in one build and not the other is not understood.
 - Touch diagnostics (v0.5): 0 I2C errors in the first reads; self-recovery coded and host-tested, not yet triggered on the board.
 
+## Findings 2026-12-31 (PC Claude, observed unless marked)
+- The router-update flow ran for real: the owner approved FRITZ!OS 8.55 on the screen and it installed as it should (owner report). Router now on 279.08.55.
+- DSL sync losses continue with the repeater off (since 22.12): 9 between 22.12 and 30.12, four of them 03:00-03:20 on 25-28.12 nights in a row; the old Speedport showed the same pattern in October. Line values stay very good (attenuation 9/8 dB, margin 15 dB, attainable 141/50 Mbit/s, CRC 303 and SES 31 in 10 days), and errors do not build up before a drop. Cause outside the flat is assumed, not proven; Telekom says no drops recorded. The owner swapped the wall-to-router DSL cable on 31.12.
+- A FRITZ!Box returns its whole event log (13.6 KB for 10 days) in every `DeviceInfo GetInfo` reply. Up to v0.6 the screen called it every 2 s, which was most of its TR-064 traffic. From v0.7 GetInfo runs every 30 s (and every poll while the router reboots); the 2 s check is the WAN status call.
+- v0.7: the screen copies DSL drops from that log into NVS (`model::DslLog`, 120 entries, written only when a drop is new), shows them under History > Drops by hour of day, and serves them at `http://<screen IP>:8032/` (`/dsl.csv`).
+
 ## Open questions
 - On the board: PCB revision (V1/V2, label inside the case), final rotation (1 or 3, by mounting), lowest usable backlight level, IMU interrupt wiring (V2 schematic: IMU INT1 and SD card-detect share expander pin 3 through R60, a 0R/NC option; check which is fitted).
 - Router: PPP vs IP connection service on the final line; online-monitor rate not yet compared against a measured transfer.

@@ -16,6 +16,7 @@
 
 #include "config.h"
 #include "eventlog.h"
+#include "dsllog.h"
 #include "settings.h"
 #include "histstore.h"
 #include "rtc.h"
@@ -406,6 +407,22 @@ void trackEvents(uint32_t now) {
   }
 }
 
+// DSL drops from the router's log (dsllog): hour chart and summary for
+// History > Drops. Refilled when a drop is added, else once a minute (the
+// 30-day window moves).
+void fillDsl() {
+  static uint32_t lastV = 0, lastMs = 0;
+  const uint32_t now = millis();
+  if (lastV == dsllog::version() && lastMs && now - lastMs < 60000) return;
+  lastV = dsllog::version();
+  lastMs = now;
+  const auto h = dsllog::byHour(ui::kDslDays);
+  for (int i = 0; i < 24; ++i) g_st.dslByHour[i] = h[i];
+  g_st.dslSummary = dsllog::summary(ui::kDslDays);
+  g_st.dslWeb = ota::webAddress();
+  ++g_st.dslVersion;
+}
+
 void fillLog() {
   using evlog::Type;
   const time_t nowT = time(nullptr);
@@ -765,6 +782,7 @@ void applySnapshot(uint32_t now) {
   fillAbout();
   trackEvents(now);
   fillLog();
+  fillDsl();
 
   // Toast from the last user action
   if (g_n.toastVersion != g_lastToast) {
@@ -787,6 +805,7 @@ void applySnapshot(uint32_t now) {
     sig += "|" + std::to_string(static_cast<int>(g_st.check[i])) + (i < 3 || diag ? g_st.checkText[i] : "");
   if (diag) sig += g_st.checkedAt.substr(0, 10);
   sig += "|log" + std::to_string(evlog::version());
+  if (ui::showingHistory()) sig += "|dsl" + std::to_string(g_st.dslVersion);
   if (ui::showingLog()) sig += "|" + std::to_string(millis() / 10000);  // ongoing durations every 10 s
   if (sig != g_structSig) {
     g_structSig = sig;

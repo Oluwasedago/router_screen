@@ -183,7 +183,7 @@ Result Client::call(const std::string& serviceType, const std::string& action, c
   return Result::Ok;
 }
 
-Result Client::getDeviceInfo(DeviceInfo& o) {
+Result Client::getDeviceInfo(DeviceInfo& o, std::string* log) {
   Args a;
   const Result r = call(kDeviceInfo, "GetInfo", {}, a);
   if (r != Result::Ok) return r;
@@ -191,6 +191,7 @@ Result Client::getDeviceInfo(DeviceInfo& o) {
   o.softwareVersion = get(a, "NewSoftwareVersion");
   o.hardwareVersion = get(a, "NewHardwareVersion");
   o.uptimeSeconds = getU32(a, "NewUpTime");
+  if (log) *log = get(a, "NewDeviceLog");
   return r;
 }
 

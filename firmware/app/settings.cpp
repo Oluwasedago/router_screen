@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 
+#include "dsllog.h"
 #include "eventlog.h"
 
 namespace settings {
@@ -68,6 +69,7 @@ void factoryReset() {
     p.end();
   }
   evlog::clear();
+  dsllog::clear();
 }
 
 }  // namespace settings
